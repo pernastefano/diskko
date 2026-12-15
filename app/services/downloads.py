@@ -4,7 +4,7 @@ import json
 import re
 from dataclasses import dataclass
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.integrations.slskd_client import Transfer, is_failed, is_succeeded
@@ -47,7 +47,9 @@ class RequestError(ValueError):
 
 
 def slskd_configured(settings) -> bool:
-    return bool(settings.slskd_url.strip() and settings.slskd_api_key.strip())
+    return bool(
+        settings.slskd_enabled and settings.slskd_url.strip() and settings.slskd_api_key.strip()
+    )
 
 
 def search_dedupe_key(request_id: int) -> str:
@@ -221,6 +223,7 @@ def release_options_of(request: DownloadRequest) -> list[dict]:
 
 RELEASE_NONE = "none"  # import it with the tags the files have
 RELEASE_REJECT = "reject"  # do not import it: to the quarantine
+RELEASE_DISCARD = "discard"  # to the quarantine too, and the request goes back to the search
 RELEASE_RECONCILE = "reconcile"  # not an answer: match the files by hand (ask even if one fits)
 
 
@@ -247,7 +250,9 @@ def choose_release_option(
     options = state["options"]
     if request.status != REQ_AWAITING_CHOICE or not options or state["loading"]:
         raise RequestError("request_not_choosing")
-    if choice not in (RELEASE_NONE, RELEASE_REJECT) and choice not in {o["mbid"] for o in options}:
+    if choice not in (RELEASE_NONE, RELEASE_REJECT, RELEASE_DISCARD) and choice not in {
+        o["mbid"] for o in options
+    }:
         raise RequestError("request_bad_release")
     if mapping:
         chosen = next(o for o in options if o["mbid"] == choice)
@@ -266,6 +271,29 @@ def choose_release_option(
     db.flush()
     resolve_choice(db, request.id)
     return choice
+
+
+def back_to_choosing(db: Session, request_id: int) -> None:
+    """The download was discarded (its files are in the quarantine): the request goes back to the
+    choice of a folder, without the one that was no good. The user may pick another candidate or
+    search the network by hand."""
+    request = db.get(DownloadRequest, request_id)
+    if request is None or request.status == REQ_CANCELLED:
+        return
+    kept = candidates_of(request)
+    if 0 <= request.candidate_index < len(kept):
+        del kept[request.candidate_index]
+    request.candidates_json = json.dumps([c.to_dict() for c in kept])
+    request.candidate_index = -1
+    request.release_options_json = None
+    request.dest_dir = None
+    request.progress = 0.0
+    request.error = None
+    request.status = REQ_AWAITING_CHOICE
+    db.execute(delete(DownloadFile).where(DownloadFile.request_id == request_id))
+    db.flush()
+    resolve_choice(db, request_id)
+    notify_request(db, request, REQ_AWAITING_CHOICE)
 
 
 def begin_reconcile(db: Session, request: DownloadRequest) -> None:

@@ -149,6 +149,8 @@ def merge_same_folder_albums(artists: list[ScannedArtist], profiles) -> int:
 
 def open_section(settings: Settings, server_factory=None, *, timeout: int = 30):
     """(server, the music section) of the configured Plex. Raises LibraryError."""
+    if not settings.plex_enabled:
+        raise LibraryError("Plex is switched off in the settings")
     url, token = settings.plex_url.strip(), settings.plex_token.strip()
     if not url or not token:
         raise LibraryError("Plex is not configured: set PLEX_URL and PLEX_TOKEN")

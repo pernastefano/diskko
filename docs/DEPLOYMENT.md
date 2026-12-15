@@ -317,6 +317,7 @@ all and are read only from the environment: `ENV`, `SECRET_KEY`, `BASE_URL`, `PO
 | `PLEX_URL`, `PLEX_TOKEN`, `PLEX_MUSIC_SECTION` | `Music` | Plex. |
 | `PLEX_REFRESH_ENABLED`, `PLEX_REFRESH_DEBOUNCE_SECONDS`, `PLEX_REFRESH_METADATA`, `PLEX_REFRESH_TIMEOUT_MINUTES` | `true`, `30`, `false`, `15` | Scan in Plex after an import. |
 | `SLSKD_URL`, `SLSKD_API_KEY` | | SLSKD. |
+| `PLEX_ENABLED`, `SLSKD_ENABLED`, `LASTFM_ENABLED`, `LISTENBRAINZ_ENABLED`, `ITUNES_ENABLED`, `DEEZER_ENABLED`, `WIKIPEDIA_ENABLED` | `true` | Switch a service off: it is not used and not tested (also editable in Settings → Integrations). |
 | `SLSKD_MODE` | `auto` | `auto` downloads the best candidate; `manual` lets the user pick. |
 | `SLSKD_SEARCH_TIMEOUT`, `SLSKD_CANDIDATES`, `SLSKD_STALL_MINUTES`, `SLSKD_QUEUE_MINUTES`, `SLSKD_MAX_HOURS`, `SLSKD_FILE_RETRIES` | `30`, `5`, `10`, `120`, `12`, `2` | Search and download tuning. |
 | `MB_USER_AGENT` | | Required by MusicBrainz (app, version, a contact). |

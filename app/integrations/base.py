@@ -32,12 +32,24 @@ class Integration(ABC):
     @abstractmethod
     def is_configured(self) -> bool: ...
 
+    def is_enabled(self) -> bool:
+        """Switched on in the settings (a service switched off is never tested)."""
+        from app.integrations.providers import service_enabled
+
+        return service_enabled(self.settings, self.name)
+
+    def is_active(self) -> bool:
+        """Switched on and set up: the services the checks and the status icon care about."""
+        return self.is_enabled() and self.is_configured()
+
     @abstractmethod
     async def check(self, client: httpx.AsyncClient) -> CheckResult: ...
 
 
 async def run_check(integration: Integration, transport: httpx.AsyncBaseTransport | None = None):
     """Run a check; never raises and never includes secrets or URLs in the result."""
+    if not integration.is_enabled():
+        return CheckResult(False, "disabled")
     if not integration.is_configured():
         return CheckResult(False, "not_configured")
     started = time.monotonic()

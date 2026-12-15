@@ -388,7 +388,7 @@ def request_cancel(request: Request, db: DB, auth: UserAuth, request_id: int):
 def request_retry(
     request: Request, db: DB, auth: UserAuth, request_id: int, query: Annotated[str, Form()] = ""
 ):
-    return to_mobile(requests_web.request_retry(request, db, auth, request_id, query, "", ""))
+    return to_mobile(requests_web.request_retry(request, db, auth, request_id, query, ""))
 
 
 @router.post("/requests/{request_id}/delete")

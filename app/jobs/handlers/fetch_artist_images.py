@@ -2,6 +2,7 @@
 
 from app.integrations.cached_http import ServiceError
 from app.integrations.previews import DeezerClient
+from app.integrations.providers import service_enabled
 from app.jobs import engine
 from app.jobs.context import JobContext
 from app.jobs.registry import job_handler
@@ -13,6 +14,9 @@ DEDUPE_KEY = "fetch_artist_images"
 
 @job_handler("fetch_artist_images", queue="discovery", max_attempts=2, backoff_base=120)
 async def fetch_artist_images(ctx: JobContext) -> None:
+    if not service_enabled(ctx.settings, "deezer"):
+        await ctx.log("Deezer is switched off in the settings: no artist pictures are looked up")
+        return
     todo = await ctx.run_db(lambda db: artists_needing_image(db, BATCH))
     if not todo:
         await ctx.log("Every artist already has a picture (or was looked up recently)")

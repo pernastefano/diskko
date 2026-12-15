@@ -25,6 +25,26 @@ CAPABILITIES: dict[str, tuple[str, tuple[str, ...]]] = {
 FIXED_FIRST: dict[str, str] = {"providers_metadata": "musicbrainz"}
 
 
+# Services the administrator may switch off, and the setting that says so. The Cover Art Archive
+# follows the setting of the covers as a whole (`coverart_enabled`); MusicBrainz cannot be off.
+SWITCHES: dict[str, str] = {
+    "plex": "plex_enabled",
+    "slskd": "slskd_enabled",
+    "lastfm": "lastfm_enabled",
+    "listenbrainz": "listenbrainz_enabled",
+    "itunes": "itunes_enabled",
+    "deezer": "deezer_enabled",
+    "wikipedia": "wikipedia_enabled",
+    "coverartarchive": "coverart_enabled",
+}
+
+
+def service_enabled(settings: Settings, name: str) -> bool:
+    """Has the administrator left this service on? (Unknown names and MusicBrainz: always.)"""
+    key = SWITCHES.get(name)
+    return True if key is None else bool(getattr(settings, key, True))
+
+
 def metadata_fallback_enabled(settings: Settings) -> bool:
     """May artists and albums missing from MusicBrainz be filled in from Deezer?"""
     return "deezer" in provider_order(settings, "metadata")
@@ -40,4 +60,5 @@ def provider_order(settings: Settings, capability: str) -> list[str]:
     first = FIXED_FIRST.get(key)
     if first:
         order = [first, *[n for n in order if n != first]]
-    return order or list(known)
+    # a list with no known name is the built-in one; a service switched off is never in it
+    return [n for n in (order or list(known)) if service_enabled(settings, n)]

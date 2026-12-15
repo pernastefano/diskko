@@ -13,6 +13,9 @@ async def integration_check(ctx: JobContext) -> None:
     integration = build_integration(name, ctx.settings)
     if integration is None:
         raise PermanentJobError(f"unknown integration: {name}")
+    if not integration.is_enabled():
+        await ctx.log(f"{name} is switched off in the settings: not tested")
+        return
     await ctx.log(f"Testing connection to {name}")
     result = await run_check(integration)
 

@@ -19,10 +19,13 @@ from app.models import JOB_STATUSES, MATCH_STATUSES, MB_STATUSES, THEMES, User
 from app.quality import COLORS, KINDS
 from app.services.musicbrainz.categories import CATEGORIES
 from app.services.runtime_config import FIELDS, QUEUES, SCHEDULE_PRESETS
-from app.web.routers.settings import GROUPS, SECTIONS
+from app.web.routers.settings import GROUPS, SECTIONS, switch_key
 from tests.conftest import login, post
 
 APP_DIR = Path(__file__).resolve().parent.parent / "app"
+
+
+SWITCHES = {switch_key(g) for g in GROUPS} - {None}
 
 
 def _catalog(lang):
@@ -74,7 +77,11 @@ def test_all_used_keys_exist():
         }
         used |= {f"artists.source.{s}" for s in ("tag", "auto", "manual")}
         used |= {f"settings.field.{k}" for k in FIELDS}
-        used |= {f"settings.hint.{k}" for k in FIELDS if k != "job_queue_concurrency"}
+        used |= {
+            f"settings.hint.{k}"
+            for k in FIELDS
+            if k != "job_queue_concurrency" and k not in SWITCHES  # a switch has no text
+        }
         used |= {f"settings.group.{g}" for g in GROUPS} | {
             f"settings.group.{g}.hint" for g in GROUPS
         }

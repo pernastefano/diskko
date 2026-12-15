@@ -25,6 +25,7 @@ def integration_card(request: Request, db: DB, name: str) -> dict:
         raise HTTPException(status_code=404, detail="not_found")
     return {
         "name": name,
+        "enabled": integration.is_enabled(),
         "configured": integration.is_configured(),
         "result": last_result(db, name),
         "checking": check_in_progress(db, name),
@@ -94,7 +95,11 @@ def status_card(request: Request, db: DB, name: str):
 
 @router.post("/{name}/test")
 def status_test(request: Request, db: DB, auth: AdminAuth, name: str):
-    integration_card(request, db, name)  # 404 for unknown integrations
+    card = integration_card(request, db, name)  # 404 for unknown integrations
+    if not card["enabled"]:  # switched off: there is nothing to test
+        if is_htmx(request):
+            return render(request, "admin/_status_card.html", {"card": card})
+        return RedirectResponse("/admin/status", status_code=303)
     engine.enqueue(
         db,
         "integration_check",

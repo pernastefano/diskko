@@ -127,6 +127,15 @@ class Settings(BaseSettings):
     provider_breaker_threshold: int = 5  # consecutive failures that pause a service
     provider_breaker_cooldown_minutes: int = 10
     lastfm_api_key: str = ""
+    # Services that can be switched off (a disabled service is never called, never tested and
+    # does not count in the status icon). MusicBrainz is the reference and cannot be.
+    plex_enabled: bool = True
+    slskd_enabled: bool = True
+    lastfm_enabled: bool = True
+    listenbrainz_enabled: bool = True
+    itunes_enabled: bool = True
+    deezer_enabled: bool = True
+    wikipedia_enabled: bool = True
 
     # Downloads: key of the quality profile a request must reach unless it says otherwise
     default_quality: str = DEFAULT_QUALITY

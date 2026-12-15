@@ -9,6 +9,7 @@ from sqlalchemy import func, select
 
 from app.auth.deps import DB, UserAuth
 from app.jobs import engine
+from app.jobs.handlers.fetch_tracklist import tracklist_dedupe_key
 from app.models import (
     MODES,
     REQ_ACTIVE,
@@ -18,10 +19,12 @@ from app.models import (
     DownloadRequest,
     Job,
     ReleaseGroup,
+    TracklistFetch,
     User,
 )
-from app.services import audit
+from app.services import audit, candidate_compare
 from app.services import downloads as svc
+from app.services.tracklists import load_tracks
 from app.web.routers.auth import safe_next
 from app.web.routers.jobs import notify_worker
 from app.web.templating import is_htmx, render
@@ -147,10 +150,18 @@ def _detail_context(db: DB, auth: UserAuth, request: DownloadRequest, settings=N
         .order_by(Job.id.desc())
         .limit(1)
     )
-    options = svc.release_options_of(request)
+    state = svc.release_state_of(request)
+    options = list(state["options"])
+    candidates = svc.candidates_of(request)
+    expected = _expected_tracks(db, request)
     return {
         **row,
-        "candidates": svc.candidates_of(request),
+        "candidates": candidates,
+        "expected": expected,
+        "comparisons": _comparisons(candidates, expected)
+        if request.status == REQ_AWAITING_CHOICE
+        else {},
+        "downloaded": _downloaded_match(state) if options else None,
         "files": files,
         "can_delete": svc.can_delete(request),
         "job": job if auth.user.is_admin else None,
@@ -162,6 +173,65 @@ def _detail_context(db: DB, auth: UserAuth, request: DownloadRequest, settings=N
         "choosing": request.status == REQ_AWAITING_CHOICE and not options,
         "choosing_release": request.status == REQ_AWAITING_CHOICE and bool(options),
     }
+
+
+def _expected_tracks(db: DB, request: DownloadRequest) -> list[dict]:
+    """The tracks the album should have (the release MusicBrainz knows it by), as dicts."""
+    return [
+        {
+            "title": t.title,
+            "number": t.number or str(t.position),
+            "position": t.position,
+            "disc": t.disc,
+            "seconds": round(t.length_ms / 1000) if t.length_ms else None,
+        }
+        for t in load_tracks(db, request.release_group_id)
+    ]
+
+
+def _comparisons(candidates, expected: list[dict]) -> dict[int, candidate_compare.Comparison]:
+    """Each candidate's files against the expected tracks (nothing when the tracks are unknown)."""
+    if not expected:
+        return {}
+    return {i: candidate_compare.compare(c.files, expected) for i, c in enumerate(candidates)}
+
+
+def _downloaded_match(state: dict) -> dict | None:
+    """The downloaded files against the release that fits them best: the pairing the import would
+    make (what the user can change on the matching page)."""
+    best = state["options"][0] if state["options"] else None
+    if best is None:
+        return None
+    by_key = {t["key"]: t for t in best["track_list"]}
+    paired = best["pairs"]
+    rows = [{"file": f, "track": by_key.get(paired.get(f["name"], ""))} for f in state["files"]]
+    used = {paired.get(f["name"]) for f in state["files"]}
+    return {
+        "release": best,
+        "rows": rows,
+        "missing": [t for t in best["track_list"] if t["key"] not in used],
+    }
+
+
+def _ensure_tracklist(request: Request, db: DB, auth, req: DownloadRequest) -> None:
+    """A search by hand shows the tracks the album should have: read them if not yet known (a
+    job; the page shows them as soon as they are there)."""
+    settings = request.app.state.settings
+    group = db.get(ReleaseGroup, req.release_group_id)
+    if (
+        group is None
+        or ":" in group.mbid
+        or db.get(TracklistFetch, group.id) is not None
+        or not settings.mb_user_agent.strip()
+    ):
+        return
+    engine.enqueue(
+        db,
+        "fetch_tracklist",
+        {"release_group_id": group.id},
+        dedupe_key=tracklist_dedupe_key(group.id),
+        created_by=auth.user.id,
+    )
 
 
 @router.get("/requests/{request_id}")
@@ -284,6 +354,7 @@ def request_network_search(
             f"/requests/{request_id}?error=request_search_busy", status_code=303
         )
     svc.searching(db, req.id)
+    _ensure_tracklist(request, db, auth, req)
     engine.enqueue(
         db,
         "slskd_search",
@@ -414,11 +485,12 @@ def request_retry(
     auth: UserAuth,
     request_id: int,
     query: Annotated[str, Form()] = "",
-    mode: Annotated[str, Form()] = "",
     next: Annotated[str, Form()] = "",
 ):
-    """Search again after a failure (optionally with another text, or choosing by hand). The new
-    request belongs to the owner of the old one, also when an administrator retries it."""
+    """Search again after a failure. A new search is always by hand: the text is searched as it
+    is on SLSKD (nothing is added or dropped but the minimum quality) and the person chooses the
+    folder. The new request belongs to the owner of the old one, also when an administrator
+    retries it."""
     old = _get(db, auth, request_id)
     if not svc.can_retry(old):
         return RedirectResponse(
@@ -427,21 +499,24 @@ def request_retry(
     settings = request.app.state.settings
     if not svc.slskd_configured(settings):
         return RedirectResponse(f"/requests/{request_id}?error=request_no_slskd", status_code=303)
+    _, artist_name, album_title = svc.wanted_for(db, old)
+    text = " ".join(query.split())[:255] or f"{artist_name} {album_title}".strip()[:255]
     new, created = svc.create_request(
         db,
         old.user_id,
         old.release_group_id,
         default_mode=settings.slskd_mode,
-        mode=mode or old.mode,
+        mode="manual",
         quality_key=old.quality_key,
-        query=query,
+        query=text,
         upgrade_from=old.upgrade_from,  # a retried upgrade is still an upgrade
     )
     if created:
+        _ensure_tracklist(request, db, auth, new)
         engine.enqueue(
             db,
             "slskd_search",
-            {"request_id": new.id},
+            {"request_id": new.id, "browse": True, "query": text},
             dedupe_key=svc.search_dedupe_key(new.id),
             created_by=auth.user.id,
         )

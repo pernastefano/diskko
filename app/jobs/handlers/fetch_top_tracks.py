@@ -11,7 +11,7 @@ from app.integrations.cached_http import NotConfigured, ServiceError
 from app.integrations.discovery_types import TopTrackData
 from app.integrations.lastfm import LastFmClient
 from app.integrations.previews import DeezerClient, ItunesClient
-from app.integrations.providers import provider_order
+from app.integrations.providers import provider_order, service_enabled
 from app.jobs.context import JobContext
 from app.jobs.errors import PermanentJobError, RetryLater
 from app.jobs.handlers.fetch_artist_profile import ensure_deezer_artist
@@ -111,6 +111,8 @@ async def _previews_from_itunes(
 ) -> list[tuple[TopTrackData, str | None]]:
     """Add a preview to each track that iTunes has for sure: same artist, near-identical title."""
     result: list[tuple[TopTrackData, str | None]] = []
+    if not service_enabled(ctx.settings, "itunes"):
+        return [(t, None) for t in tracks]  # iTunes is switched off: the list has no previews
     wanted = name_key(artist)
     try:
         async with ItunesClient(ctx.settings, ctx.session_factory) as itunes:

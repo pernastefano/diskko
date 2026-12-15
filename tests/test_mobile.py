@@ -328,7 +328,12 @@ def test_a_request_waiting_for_a_choice_shows_simple_candidates(user_client, wor
     listing = user_client.get("/m/requests").text
     assert "Waiting for your choice" in listing
     html = user_client.get(f"/m/requests/{req.id}").text
-    assert html.count("data-choose") == 3 and "user0" not in html  # no user names, no paths
+    assert html.count("data-choose") == 3
+    # the card is short; the arrow opens the details (who shares it, where, every file)
+    assert html.count("data-candidate-files") == 3 and html.count("data-candidate-detail=") == 3
+    summary, detail = html.split('data-candidate-detail="0"', 1)
+    assert "user0" not in summary.split('data-candidate="0"', 1)[1]
+    assert "user0" in detail.split("</li>", 1)[0] and "Track 1" in detail
     assert "/admin/jobs" not in html and "data-file=" not in html
     r = post(
         user_client, f"/m/requests/{req.id}/choose", {"index": "1"}, page=f"/m/requests/{req.id}"

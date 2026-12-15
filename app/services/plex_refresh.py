@@ -29,7 +29,7 @@ FULL_SCAN_PATHS = 20  # more folders than this: one scan of the whole section is
 
 
 def plex_configured(settings: Settings) -> bool:
-    return bool(settings.plex_url.strip() and settings.plex_token.strip())
+    return bool(settings.plex_enabled and settings.plex_url.strip() and settings.plex_token.strip())
 
 
 def refresh_enabled(settings: Settings) -> bool:

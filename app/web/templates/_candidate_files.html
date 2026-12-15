@@ -1,0 +1,37 @@
+{# The files of a SLSKD folder, as a list that wraps (no sideways scrolling). If the album's tracks are
+   known (`cmp`), each expected track with the file that stands for it, then the files that are not in
+   the album; else just the files. Import: {% from "_candidate_files.html" import candidate_files %} #}
+{% macro file_line(f) %}
+  <span class="block break-all text-xs text-slate-600">{{ (f.subdir ~ ' / ' if f.subdir) }}{{ f.filename.split('\\')[-1] }}</span>
+  <span class="block text-xs tabular-nums text-slate-500">{{ '%.1f'|format(f.size / 1048576) }} MB{% if f.bit_rate %} · {{ f.bit_rate }} kbps{% endif %}{% if f.length %} · {{ f.length // 60 }}:{{ '%02d' % (f.length % 60) }}{% endif %}</span>
+{% endmacro %}
+
+{% macro candidate_files(c, cmp) %}
+  {% if cmp %}
+    <p class="mb-1 text-xs text-slate-600">{{ t('requests.cand.expected_intro', found=cmp.found, total=cmp.total) }}</p>
+    <ul class="divide-y divide-slate-100 rounded-md border border-slate-100 text-sm" data-expected-files>
+      {% for row in cmp.rows %}
+        <li class="flex gap-2 px-2 py-1.5 {{ '' if row.file else 'bg-amber-50' }}" data-expected-track>
+          <span class="mt-0.5 w-4 shrink-0 text-center text-xs font-bold {{ 'text-green-700' if row.file else 'text-amber-800' }}" aria-hidden="true">{{ '✓' if row.file else '✗' }}</span>
+          <div class="min-w-0 flex-1">
+            <div class="flex items-baseline justify-between gap-2">
+              <span class="min-w-0">{{ row.track.number }} · {{ row.track.title }}</span>
+              <span class="shrink-0 text-xs tabular-nums text-slate-500">{% if row.track.seconds %}{{ row.track.seconds // 60 }}:{{ '%02d' % (row.track.seconds % 60) }}{% endif %}</span>
+            </div>
+            {% if row.file %}{{ file_line(row.file) }}{% else %}<span class="block text-xs text-amber-800">{{ t('requests.cand.no_file') }}</span>{% endif %}
+          </div>
+        </li>
+      {% endfor %}
+      {% for f in cmp.extra %}
+        <li class="flex gap-2 px-2 py-1.5" data-extra-file>
+          <span class="mt-0.5 w-4 shrink-0 text-center text-xs text-slate-400" aria-hidden="true">+</span>
+          <div class="min-w-0 flex-1"><span class="block text-xs font-medium text-slate-500">{{ t('requests.cand.not_expected') }}</span>{{ file_line(f) }}</div>
+        </li>
+      {% endfor %}
+    </ul>
+  {% else %}
+    <ul class="divide-y divide-slate-100 rounded-md border border-slate-100 text-sm" data-file-list>
+      {% for f in c.files %}<li class="px-2 py-1.5">{{ file_line(f) }}</li>{% endfor %}
+    </ul>
+  {% endif %}
+{% endmacro %}

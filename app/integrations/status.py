@@ -93,7 +93,7 @@ def integration_health(
     configured = [
         n
         for n in INTEGRATION_NAMES
-        if (integration := build_integration(n, settings)) and integration.is_configured()
+        if (integration := build_integration(n, settings)) and integration.is_active()
     ]
     minutes = settings.status_check_minutes
     max_age = timedelta(minutes=3 * minutes) if minutes > 0 else None

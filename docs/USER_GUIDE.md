@@ -141,6 +141,11 @@ names, a missing track), nothing is thrown away: the request shows **Choose one*
 the releases of the album with how many files match each. Pick the release to tag from, **Import
 with the tags of the files**, or **Do not import** (the download then goes to the quarantine).
 Files named after a vinyl side (`A1 - Title`) are recognised by the side number MusicBrainz gives.
+The page also shows **the downloaded files against the release that fits best**: which track each
+file stands for, the files with none (highlighted) and the tracks with no file. If the download is
+not the one you wanted, **Discard the download and search another** sets the files aside in the
+quarantine (administrators can give them back from there) and the request goes back to the choice
+of a folder: the other candidates are still there, and you can search the network by hand.
 
 **Match by hand** (on the request page) shows the files next to the tracks of a release, with the
 pairing the engine would make: change the track of any file, leave a file out (it keeps its title),
@@ -151,7 +156,10 @@ another one and use it (the request then follows that album). Nothing is importe
 Whenever a request waits for you, in manual mode or because the files do not match, you get a
 notification in the bell. When you choose a source to download, **Files** shows what the folder holds
 (names, sizes, bitrates, lengths) and **Show all** the folders beyond the first few; **Search the
-network by hand** looks with your own words, like SLSKD itself, and lists every folder with audio.
+network by hand** looks with your own words, like SLSKD itself, and lists every folder with audio
+(whatever its name or number of files) that reaches the minimum quality of the request. Every folder
+is shown against **the tracks the album should have** (the MusicBrainz release it is known by):
+how many tracks have a file, which have none and which files are not in the album.
 
 If something else cannot be imported (a damaged file, too low a quality), the request shows
 **Failed** with the reason and the files wait in a quarantine folder. Administrators open it from
@@ -168,7 +176,7 @@ library more than once, its page shows the copies (administrators): keep one and
 
 Everyone sees their own requests, administrators everyone's (and can filter by user). Filter by
 **In progress**, **Completed** or **Failed or cancelled**. Each row offers **Cancel request** while
-it runs, **Search again** after a failure (with another search text if you like), and **Delete**
+it runs, **Search again** after a failure (a search by hand: the text you give, or the artist and album, is looked up on SLSKD as it is and you choose the folder), and **Delete**
 once it is finished (the downloaded files and your library are not touched).
 
 ### Notifications
@@ -235,7 +243,11 @@ types counted as "missing" are the same for everyone and set by an administrator
   (usually an unmounted folder) and changes nothing.
 - **Settings → Integrations / Services**: connection details, and for each capability (metadata,
   covers, previews, similar artists, top tracks, biographies) a default service and fallbacks. A
-  service that fails five times in a row is paused for ten minutes; the others take over.
+  service that fails five times in a row is paused for ten minutes; the others take over. Every
+  service (Plex, SLSKD, Last.fm, ListenBrainz, iTunes, Deezer, Wikipedia) has a **Use …** switch in
+  Settings → Integrations: a service switched off is never called, never tested and does not count in the
+  status icon (**Status** shows it as *Off*). MusicBrainz cannot be switched off, and Plex not while it is
+  the library source.
 - **Settings → Library → Import**: the folder and file name templates for imported albums, and the
   quarantine folder for downloads that cannot be imported.
 - **Settings → Jobs**: how many jobs run at once and how long finished ones and their logs are kept.

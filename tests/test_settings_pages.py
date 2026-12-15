@@ -224,10 +224,10 @@ def test_the_check_never_lists_file_names(admin_client, tmp_path):
 def test_integrations_page_has_a_form_per_integration(admin_client):
     text = page(admin_client, "/settings/integrations")
     for group in ("plex", "slskd", "musicbrainz", "coverart", "lastfm"):
-        assert (
-            f'id="integration-{group}"' in text
-            and f'action="/settings/integrations/{group}"' in text
-        )
+        assert f'id="integration-{group}"' in text
+    for group in ("plex", "slskd", "musicbrainz", "lastfm"):  # those with something to save
+        assert f'action="/settings/integrations/{group}"' in text
+    assert 'action="/settings/integrations/coverart"' not in text  # only its switch
 
 
 def test_the_connection_tests_are_on_the_status_page_not_in_the_settings(admin_client):
@@ -406,16 +406,17 @@ def test_hostile_text_is_escaped_when_shown_again(admin_client):
 
 def test_cover_art_can_be_switched_off(app, admin_client):
     save(
-        admin_client, "/settings/integrations/coverart", {}, page_url="/settings/integrations"
-    )  # unchecked box
-    assert app.state.settings.coverart_enabled is False
-    assert 'name="coverart_enabled" value="1" checked' not in page(
-        admin_client, "/settings/integrations"
+        admin_client,
+        "/settings/integrations/coverart/switch",
+        {"enabled": ""},
+        page_url="/settings/integrations",
     )
+    assert app.state.settings.coverart_enabled is False
+    assert 'aria-checked="false"' in page(admin_client, "/settings/integrations")
     save(
         admin_client,
-        "/settings/integrations/coverart",
-        {"coverart_enabled": "1"},
+        "/settings/integrations/coverart/switch",
+        {"enabled": "1"},
         page_url="/settings/integrations",
     )
     assert app.state.settings.coverart_enabled is True

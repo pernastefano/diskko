@@ -15,6 +15,8 @@
         {% if f.custom %}<option value="{{ f.custom }}" selected>{{ t('settings.schedule.custom') }}: {{ f.custom }}</option>{% endif %}
       </select>
       <p class="text-xs text-slate-500">{{ t('settings.hint.' ~ f.key) }}</p>
+    {% elif f.kind == 'providers' and not f.slots %}
+      <p class="text-xs text-amber-800" data-providers-off>{{ t('settings.providers.all_off') }}</p>
     {% elif f.kind == 'providers' %}
       <div class="grid gap-2 sm:grid-cols-{{ f.slots|length }}">
         {% for index, selected in f.slots %}
@@ -42,5 +44,5 @@
 {% endmacro %}
 
 {% macro save_button() %}
-  <button type="submit" class="rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700">{{ t('action.save') }}</button>
+  <button type="submit" data-save class="rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700">{{ t('action.save') }}</button>
 {% endmacro %}

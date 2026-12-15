@@ -23,6 +23,7 @@ from app.integrations.musicbrainz_client import (
     ReleaseData,
     TrackData,
 )
+from app.integrations.providers import provider_order
 from app.jobs import engine
 from app.jobs.context import JobContext
 from app.jobs.errors import JobCancelled, PermanentJobError, RetryLater
@@ -198,11 +199,12 @@ async def find_cover(ctx: JobContext, group: dict, artist_name: str, images: lis
             await ctx.log(f"Cover from the download ({local.name})")
             return Cover(data, mime, "folder")
     try:
-        async with DeezerCoverSource(ctx.settings, ctx.session_factory) as source:
-            found = await source.fetch(group["mbid"], artist_name, group["title"], None)
-        if found is not None and (mime := sniff_image(found[0])):
-            await ctx.log("Cover from Deezer")
-            return Cover(found[0], mime, "deezer")
+        if "deezer" in provider_order(ctx.settings, "covers"):  # not when Deezer is off
+            async with DeezerCoverSource(ctx.settings, ctx.session_factory) as source:
+                found = await source.fetch(group["mbid"], artist_name, group["title"], None)
+            if found is not None and (mime := sniff_image(found[0])):
+                await ctx.log("Cover from Deezer")
+                return Cover(found[0], mime, "deezer")
     except (ServiceError, ServiceBreakerOpen) as exc:
         await ctx.log(f"Deezer cover: {exc}", "warning")
     await ctx.log("No cover found: the files get none", "warning")
@@ -300,6 +302,21 @@ async def postprocess(ctx: JobContext) -> None:
         source = lib.request_dir(settings, info["dest_dir"], request_id)
         if choice == downloads_svc.RELEASE_REJECT:
             raise ImportRejected("you chose not to import this download")
+        if choice == downloads_svc.RELEASE_DISCARD:
+            # the folder was no good: it is set aside (the quarantine page can still give it back)
+            # and the request goes back to the search, with the other candidates and the search
+            # by hand
+            moved = await asyncio.to_thread(
+                lib.quarantine,
+                source,
+                lib.quarantine_root(settings),
+                request_id,
+                "discarded to search another folder",
+            )
+            await ctx.log(f"The download was discarded (kept in {moved}): choose another folder")
+            await ctx.run_db(_db(lambda db: downloads_svc.back_to_choosing(db, request_id)))
+            await ctx.progress(100, "Waiting for you")
+            return
         await ctx.log(f"Checking the download in {source.name}")
         audio, images = await asyncio.to_thread(find_files, source)
         files = await asyncio.to_thread(check_files, source, audio)

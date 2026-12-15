@@ -11,7 +11,7 @@ async def check_integrations(ctx: JobContext) -> None:
     names = [
         n
         for n in INTEGRATION_NAMES
-        if (integration := build_integration(n, ctx.settings)) and integration.is_configured()
+        if (integration := build_integration(n, ctx.settings)) and integration.is_active()
     ]
     for done, name in enumerate(names):
         result = await run_check(build_integration(name, ctx.settings))

@@ -1,0 +1,14 @@
+{# The on/off switch of an integration: saves by itself. needs: group, sw {on, key, error} #}
+<form method="post" action="/settings/integrations/{{ group }}/switch" id="switch-{{ group }}" class="flex flex-col items-end gap-1"
+      hx-post="/settings/integrations/{{ group }}/switch" hx-target="#switch-{{ group }}" hx-swap="outerHTML" data-switch="{{ group }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <input type="hidden" name="enabled" value="{{ '' if sw.on else '1' }}">
+  <button type="submit" role="switch" aria-checked="{{ 'true' if sw.on else 'false' }}" aria-label="{{ t('settings.field.' ~ sw.key) }}"
+          class="flex items-center gap-2 rounded-full focus:outline-none focus:ring-2 focus:ring-indigo-500">
+    <span class="text-xs font-medium {{ 'text-green-700' if sw.on else 'text-slate-500' }}" data-switch-label>{{ t('settings.switch.on') if sw.on else t('settings.switch.off') }}</span>
+    <span class="relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors {{ 'bg-indigo-600' if sw.on else 'bg-slate-300' }}">
+      <span class="inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform {{ 'translate-x-5' if sw.on else 'translate-x-0.5' }}"></span>
+    </span>
+  </button>
+  {% if sw.error %}<p role="alert" class="max-w-xs text-right text-xs font-medium text-red-700" data-error="{{ sw.key }}">{{ t(sw.error) }}</p>{% endif %}
+</form>

@@ -83,6 +83,7 @@ FIELDS: dict[str, Field] = {
         ),
         Field("quarantine_dir", "opt_path", "library", "import", max_length=1024),
         # integrations
+        Field("plex_enabled", "bool", "integrations", "plex"),
         Field("plex_url", "url", "integrations", "plex"),
         Field("plex_token", "secret", "integrations", "plex"),
         Field("plex_music_section", "text", "integrations", "plex", required=True),
@@ -100,6 +101,7 @@ FIELDS: dict[str, Field] = {
         Field(
             "plex_refresh_timeout_minutes", "int", "integrations", "plex", minimum=1, maximum=120
         ),
+        Field("slskd_enabled", "bool", "integrations", "slskd"),
         Field("slskd_url", "url", "integrations", "slskd"),
         Field("slskd_api_key", "secret", "integrations", "slskd"),
         Field("downloads_dir", "path", "integrations", "slskd", max_length=1024),
@@ -110,7 +112,12 @@ FIELDS: dict[str, Field] = {
         Field("mb_cache_ttl_days", "int", "integrations", "musicbrainz", minimum=1, maximum=365),
         Field("mb_refresh_days", "int", "integrations", "musicbrainz", minimum=1, maximum=365),
         Field("coverart_enabled", "bool", "integrations", "coverart"),
+        Field("lastfm_enabled", "bool", "integrations", "lastfm"),
         Field("lastfm_api_key", "secret", "integrations", "lastfm"),
+        Field("listenbrainz_enabled", "bool", "integrations", "listenbrainz"),
+        Field("itunes_enabled", "bool", "integrations", "itunes"),
+        Field("deezer_enabled", "bool", "integrations", "deezer"),
+        Field("wikipedia_enabled", "bool", "integrations", "wikipedia"),
         # which service answers what (default first, then the fallbacks)
         *(
             Field(

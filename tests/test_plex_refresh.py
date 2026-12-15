@@ -627,7 +627,7 @@ def test_the_settings_page_has_no_scan_plex_now_section(admin_client):
 
 def test_the_plex_refresh_settings_are_in_the_plex_form_and_validated(app, admin_client):
     html = admin_client.get("/settings/integrations").text
-    plex_form = html.split('id="integration-plex"', 1)[1].split("</form>", 1)[0]
+    plex_form = html.split('id="form-plex"', 1)[1].split("</form>", 1)[0]
     for name in (
         "plex_refresh_enabled",
         "plex_refresh_debounce_seconds",

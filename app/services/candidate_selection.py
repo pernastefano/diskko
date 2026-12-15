@@ -259,10 +259,11 @@ def select_candidates(
     """The best candidates, best first (at most `limit`, none below `min_score`).
 
     `browse` is the free search of someone looking at the network by hand: every folder with audio
-    is listed, whatever its name, size or quality, ranked by how well it fits (no gates)."""
+    is listed, whatever its name or size, ranked by how well it fits. The only gate left is the
+    minimum quality the request asks for."""
     if browse:
         min_score = 0.0
-    minimum_rank = profiles.rank(wanted.min_quality) if wanted.min_quality and not browse else -1
+    minimum_rank = profiles.rank(wanted.min_quality) if wanted.min_quality else -1
     ranks = [p.rank for p in profiles.profiles]
     low, high = min(ranks), max(ranks)
 

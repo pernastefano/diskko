@@ -309,3 +309,12 @@ def test_no_broad_search_when_the_last_word_says_nothing_about_the_artist(artist
 def test_remote_file_properties(path):
     f = RemoteFile(path, 1, "")
     assert f.ext == "flac" and f.is_audio and f.is_lossless
+
+
+def test_a_search_by_hand_lists_any_folder_but_still_asks_for_the_minimum_quality():
+    low = resp("a", album("Some\\Other Thing", 3, make=mp3, bit_rate=128))
+    flacs = resp("b", album("Totally\\Different", 4))
+    found = pick([low, flacs], browse=True)
+    assert [c.username for c in found] == ["b"]  # any name, any size, but not below FLAC
+    lenient = Wanted("Aretha Franklin", "Lady Soul", 1968, 10, "mp3_128")
+    assert {c.username for c in pick([low, flacs], lenient, browse=True)} == {"a", "b"}

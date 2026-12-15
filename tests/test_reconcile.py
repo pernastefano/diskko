@@ -338,3 +338,50 @@ async def test_a_request_parked_by_an_older_version_can_read_its_files_again(env
     job_id, job = await run_payload(env, {"release_choice": "reconcile"})
     assert job.status == "succeeded", logs(factory, job_id)
     assert request_of(factory).status == "awaiting_choice" and state_of(factory)["files"]
+
+
+# ------------------------------------------------------------- the request page, discarding
+
+
+async def test_the_request_page_shows_the_downloaded_files_against_the_album(env, admin_client):
+    await park(env)
+    html = admin_client.get("/requests/1").text
+    assert "data-downloaded-match" in html and html.count("data-downloaded-file") == 3
+    assert "data-missing-track" in html and "Bonus Track" in html  # the track no file stands for
+    assert 'href="/requests/1/reconcile"' in html  # to change the pairing or the release
+    assert "data-release-discard" in html
+
+
+async def test_discarding_the_download_sets_it_aside_and_goes_back_to_the_search(
+    env, admin_client, db
+):
+    settings, factory, music, downloads = env
+    await park(env)
+    with factory() as s:  # two folders were on offer: the first was the one downloaded
+        row = s.get(DownloadRequest, 1)
+        folder = lambda user: {  # noqa: E731
+            "username": user,
+            "directory": "x\\y",
+            "files": [],
+            "quality": "flac_standard",
+            "score": 0.5,
+            "breakdown": {},
+            "track_count": 3,
+            "total_size": 1,
+        }
+        row.candidates_json = json.dumps([folder("alice"), folder("bob")])
+        row.candidate_index = 0
+        s.commit()
+    r = post(admin_client, "/requests/1/release", {"choice": "discard"}, page="/requests/1")
+    assert r.status_code == 303
+    _, job = await run_payload(env, {"release_choice": "discard"})
+    assert job.status == "succeeded"
+    row = request_of(factory)
+    assert row.status == "awaiting_choice" and not svc.release_options_of(row)
+    assert [c.username for c in svc.candidates_of(row)] == ["bob"]  # not the one that was no good
+    assert row.candidate_index == -1 and row.error is None
+    assert (downloads / "diskko" / "quarantine" / "1" / "REASON.txt").exists()
+    assert not (downloads / "diskko" / "1").exists()
+    page = admin_client.get("/requests/1").text
+    assert 'data-candidate="0"' in page and "bob" in page  # the others are there to choose from
+    assert "data-downloaded-match" not in page and "data-release-choice" not in page

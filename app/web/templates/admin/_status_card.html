@@ -3,7 +3,9 @@
      {% if card.checking %}hx-get="/admin/status/{{ card.name }}/card" hx-trigger="every 1s" hx-swap="outerHTML"{% endif %}>
   <div class="flex items-center justify-between">
     <h3 class="font-semibold">{{ t('integration.name.' ~ card.name) }}</h3>
-    {% if not card.configured %}
+    {% if not card.enabled %}
+      <span class="rounded bg-slate-200 px-2 py-0.5 text-xs text-slate-700" data-disabled>{{ t('status.disabled') }}</span>
+    {% elif not card.configured %}
       <span class="rounded bg-slate-200 px-2 py-0.5 text-xs text-slate-700">{{ t('status.not_configured') }}</span>
     {% elif card.checking %}
       <span class="rounded bg-blue-100 px-2 py-0.5 text-xs text-blue-800">{{ t('status.testing') }}</span>
@@ -14,7 +16,8 @@
     {% endif %}
   </div>
   <p class="mt-2 text-sm text-slate-600">
-    {% if r %}
+    {% if not card.enabled %}{{ t('status.disabled_hint') }}
+    {% elif r %}
       {{ t('integration.result.' ~ r.code, detail=r.detail or '') }}
       <span class="block text-xs text-slate-500">
         {{ t('status.checked_at', when=r.checked_at) }}{% if r.latency_ms is not none %} · {{ r.latency_ms }} ms{% endif %}
@@ -22,6 +25,6 @@
     {% else %}{{ t('status.never_checked') }}{% endif %}
   </p>
   <button type="button" hx-post="/admin/status/{{ card.name }}/test" hx-target="#integration-{{ card.name }}" hx-swap="outerHTML"
-          {% if card.checking %}disabled{% endif %}
+          {% if card.checking or not card.enabled %}disabled{% endif %}
           class="mt-3 rounded border border-slate-300 px-3 py-1 text-sm hover:bg-slate-100 disabled:opacity-50">{{ t('status.test') }}</button>
 </div>

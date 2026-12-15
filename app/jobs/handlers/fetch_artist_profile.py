@@ -15,7 +15,7 @@ from app.integrations.musicbrainz_client import (
     MusicBrainzNotConfigured,
 )
 from app.integrations.previews import DeezerClient
-from app.integrations.providers import provider_order
+from app.integrations.providers import provider_order, service_enabled
 from app.integrations.wikipedia import WikidataClient, WikipediaClient
 from app.jobs.context import JobContext
 from app.jobs.errors import PermanentJobError, RetryLater
@@ -34,6 +34,9 @@ async def ensure_deezer_artist(
     """The artist's id at Deezer, looked up by exact name when not known yet; the picture is
     looked up too (`picture`) when the artist has none. None when Deezer has nobody by that
     name."""
+    if not service_enabled(ctx.settings, "deezer"):
+        await ctx.log("Deezer is switched off in the settings: the artist is not looked up there")
+        return None
     found = await ctx.run_db(
         lambda db: (
             (

@@ -21,6 +21,7 @@ from app.integrations.musicbrainz_client import (
     peek_release_group_search,
     release_group_query,
 )
+from app.integrations.providers import provider_order
 from app.jobs import engine
 from app.jobs.handlers.fetch_similar import similar_dedupe_key
 from app.jobs.handlers.search_artists import SEARCH_LIMIT, search_dedupe_key
@@ -327,8 +328,9 @@ def _similar_context(request: Request, db: DB, auth: UserAuth, artist: Artist, *
         return ctx
     if similar_is_fresh(db, artist.id):
         return ctx  # looked up, nothing found
-    can_lastfm = bool(settings.lastfm_api_key.strip())
-    can_lb = bool(settings.mb_user_agent.strip() and artist.mbid)
+    order = provider_order(settings, "similar")  # what is switched off is not in it
+    can_lastfm = "lastfm" in order and bool(settings.lastfm_api_key.strip())
+    can_lb = "listenbrainz" in order and bool(settings.mb_user_agent.strip() and artist.mbid)
     if not (can_lastfm or can_lb):
         ctx["state"] = "unavailable"
         return ctx

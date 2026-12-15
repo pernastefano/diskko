@@ -219,7 +219,7 @@ def test_the_detail_shows_candidates_files_and_the_job(admin_client, user_client
     )
     for text in (mine, admin):
         assert 'data-candidate="0"' in text and 'data-candidate="2"' in text
-        assert "user0" in text and "FLAC Standard" in text and "10 · " in text
+        assert "user0" in text and "FLAC Standard" in text and "10 Tracks" in text
         assert text.count("data-file=") == 10 and 'hx-get="/requests/' in text
         assert "downloading" in text and "30%" in text
     assert "Job log" in admin and "Job log" not in mine  # the job is for administrators
@@ -427,3 +427,87 @@ def test_the_flac_fixture_helper_matches_the_real_shape():
         "sampleRate",
         "length",
     }
+
+
+# ------------------------------------------------------- the expected files, a search by hand
+
+
+def known_tracks(db, group_id, count=11):
+    from app.integrations.musicbrainz_client import ReleaseData, TrackData
+    from app.services.tracklists import store_tracklist
+
+    tracks = [TrackData(1, n, str(n), f"Track {n}", 200_000, None) for n in range(1, count + 1)]
+    store_tracklist(
+        db,
+        group_id,
+        ReleaseData("1" * 8 + "-0000-4000-8000-000000000001", None, None, None, tracks),
+    )
+    db.commit()
+
+
+def test_each_folder_is_shown_against_the_tracks_the_album_should_have(admin_client, db, album_ids):
+    request_it(admin_client, album_ids, headers=HX)
+    [req] = requests_in(db)
+    with_candidates(db, req, count=2)
+    svc.awaiting_choice(db, req.id)
+    known_tracks(db, album_ids[1])
+    text = admin_client.get(f"/requests/{req.id}").text
+    assert text.count("data-candidate-match") == 2 and "10 of 11" in text
+    assert text.count("data-expected-files") == 2
+    assert "no file in this folder" in text and "Track 11" in text  # what the folder lacks
+
+
+def test_without_known_tracks_the_folders_are_listed_as_before(admin_client, db, album_ids):
+    request_it(admin_client, album_ids, headers=HX)
+    [req] = requests_in(db)
+    with_candidates(db, req, count=2)
+    svc.awaiting_choice(db, req.id)
+    db.commit()
+    text = admin_client.get(f"/requests/{req.id}").text
+    assert "data-candidate-match" not in text and "data-expected-files" not in text
+    assert text.count("data-candidate-detail") == 2
+
+
+def test_a_new_search_is_by_hand_only(admin_client, db, album_ids):
+    request_it(admin_client, album_ids, headers=HX)
+    [old] = requests_in(db)
+    svc.set_status(db, old.id, "no_results")
+    db.commit()
+    page = admin_client.get(f"/requests/{old.id}").text
+    assert "data-retry" in page and 'name="mode"' not in page  # no choice of mode any more
+    post(
+        admin_client,
+        f"/requests/{old.id}/retry",
+        {"query": " lady  soul "},
+        page=f"/requests/{old.id}",
+    )
+    new = requests_in(db)[-1]
+    assert new.id != old.id and new.mode == "manual" and new.query_override == "lady soul"
+    payload = json.loads(jobs(db, "slskd_search")[-1].payload_json)
+    assert payload == {"request_id": new.id, "browse": True, "query": "lady soul"}
+    # without a text the album's own name is searched
+    svc.set_status(db, new.id, "failed", error="x")
+    db.commit()
+    post(admin_client, f"/requests/{new.id}/retry", {}, page=f"/requests/{new.id}")
+    payload = json.loads(jobs(db, "slskd_search")[-1].payload_json)
+    assert payload["query"] == "Aretha Franklin Lady Soul" and payload["browse"] is True
+
+
+def test_a_search_by_hand_reads_the_tracks_of_the_album_when_they_are_not_known(
+    app, settings, admin_client, db, album_ids
+):
+    app.state.settings = settings.model_copy(
+        update={"mb_user_agent": "diskko-tests (test@example.com)"}
+    )
+    request_it(admin_client, album_ids, headers=HX)
+    [req] = requests_in(db)
+    svc.set_status(db, req.id, "no_results")
+    db.commit()
+    post(
+        admin_client,
+        f"/requests/{req.id}/search",
+        {"query": "lady soul"},
+        page=f"/requests/{req.id}",
+    )
+    [job] = jobs(db, "fetch_tracklist")
+    assert json.loads(job.payload_json) == {"release_group_id": album_ids[1]}

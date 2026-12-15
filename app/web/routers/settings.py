@@ -3,22 +3,23 @@
 import os
 from itertools import islice
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import RedirectResponse
 from sqlalchemy import select
 
 from app.auth.deps import DB, AdminAuth, require_admin
 from app.config import Settings
 from app.i18n import has_key
-from app.integrations.providers import CAPABILITIES
+from app.integrations.providers import CAPABILITIES, service_enabled
 from app.jobs import engine
 from app.jobs.engine import ROUTINE_TYPES
 from app.models import ACTIVE_STATUSES, ROLE_USER, ROLES, Job, QualityProfile, User
 from app.quality import BIT_DEPTHS, BITRATES_KBPS, COLORS, KINDS, SAMPLE_RATES_HZ
 from app.services import audit
 from app.services import quality_profiles as profiles_service
+from app.services.app_settings import set_setting
 from app.services.musicbrainz.categories import CATEGORIES
 from app.services.musicbrainz.missing import get_missing_types, set_missing_types
 from app.services.quality_profiles import ProfileError, default_key
@@ -27,6 +28,7 @@ from app.services.runtime_config import (
     QUEUES,
     RETENTION_PREFIX,
     SCHEDULE_PRESETS,
+    STORAGE_PREFIX,
     Field,
     FieldError,
     apply_runtime_config,
@@ -39,22 +41,47 @@ from app.services.runtime_config import (
 )
 from app.web.routers.dashboard import SCAN_DEDUPE_KEY
 from app.web.routers.jobs import notify_worker
-from app.web.templating import render
+from app.web.templating import is_htmx, render
 
 router = APIRouter(prefix="/settings", dependencies=[Depends(require_admin)])
 
 SECTIONS = ("library", "integrations", "services", "jobs", "albums", "quality", "users")
 RECLASSIFY_KEY = "reclassify_quality"
-GROUPS = ("plex", "slskd", "musicbrainz", "coverart", "lastfm")
+GROUPS = (
+    "plex",
+    "slskd",
+    "musicbrainz",
+    "coverart",
+    "lastfm",
+    "listenbrainz",
+    "itunes",
+    "deezer",
+    "wikipedia",
+)
 # How the integrations page is laid out: (block, its integrations). The connection tests live
 # on the Status page, not here.
-BLOCKS = (("download", ("plex", "slskd")), ("metadata", ("musicbrainz", "coverart", "lastfm")))
+BLOCKS = (
+    ("download", ("plex", "slskd")),
+    ("metadata", ("musicbrainz", "coverart", "lastfm")),
+    ("free", ("listenbrainz", "itunes", "deezer", "wikipedia")),
+)
 CHOICE_LABELS = {
     "library_source": "library.source.",
     "slskd_mode": "slskd.mode.",
     **{key: "provider." for key, _ in CAPABILITIES.values()},
 }
 FOLDER_LISTING_CAP = 100_000
+
+
+def switch_key(group: str) -> str | None:
+    """The on/off setting of an integration (`<group>_enabled`), if it has one."""
+    key = f"{group}_enabled"
+    return key if key in FIELDS else None
+
+
+def _form_keys(group: str) -> list[str]:
+    """The fields of an integration's form: everything but its on/off switch, which saves itself."""
+    return [f.key for f in fields_of("integrations", group) if f.key != switch_key(group)]
 
 
 def _display_default(base: Settings, field: Field) -> str:
@@ -109,11 +136,14 @@ def field_view(
     if field.kind == "bool" and submitted is not None:
         view["value"] = field.key in submitted
     if field.kind == "providers":
-        picked = [p for p in str(current).split(",") if p]
+        # a service switched off is not offered: it takes no slot and is not listed
+        usable = [c for c in field.choices if service_enabled(settings, c)]
+        picked = [p for p in str(current).split(",") if p in usable]
         if submitted is not None and any(f"{field.key}_{i}" in submitted for i in (1, 2, 3)):
             picked = [str(submitted.get(f"{field.key}_{i}", "")) for i in range(1, 4)]
-        slots = len(field.choices)
+        slots = len(usable)
         picked += [""] * slots
+        view["choices"] = [(c, CHOICE_LABELS.get(field.key, "") + c) for c in usable]
         view["slots"] = [(i, picked[i - 1]) for i in range(1, slots + 1)]
         view["first"] = field.first
     if field.kind == "cron":
@@ -199,7 +229,12 @@ def _page(
         fields = _fields(request, db, fields_of("integrations"), submitted, errors)
         ctx["fields"] = fields
         ctx["blocks"] = BLOCKS
-        ctx["group_fields"] = {g: [f.key for f in fields_of("integrations", g)] for g in GROUPS}
+        ctx["group_fields"] = {g: [k for k in _form_keys(g)] for g in GROUPS}
+        ctx["switches"] = {
+            g: {"on": bool(getattr(settings, k)), "key": k, "error": None}
+            for g in GROUPS
+            if (k := switch_key(g))
+        }
     elif section == "services":
         ctx["fields"] = _fields(request, db, fields_of("services"), submitted, errors)
         ctx["provider_keys"] = [k for k, _ in CAPABILITIES.values()]
@@ -337,6 +372,23 @@ def settings_page(request: Request, db: DB, section: str):
 # ----------------------------------------------------------------------- saving
 
 
+def _plex_switch_error(settings: Settings, on: bool) -> str | None:
+    """Plex cannot be switched off while it is the library."""
+    return "plex_is_library" if not on and settings.library_source == "plex" else None
+
+
+def _plex_in_use(settings: Settings, fields: list[Field], form) -> dict[str, str]:
+    """Plex cannot be chosen as the library while it is off."""
+    keys = {f.key for f in fields}
+    if (
+        "library_source" in keys
+        and form.get("library_source") == "plex"
+        and not settings.plex_enabled
+    ):
+        return {"library_source": "plex_is_off"}
+    return {}
+
+
 async def _save(
     request: Request,
     db: DB,
@@ -349,6 +401,8 @@ async def _save(
     form = await request.form()
     reset = set(form.getlist("reset")) & {f.key for f in fields}
     errors = save_values(db, fields, form, reset=reset)
+    if not errors:
+        errors = _plex_in_use(request.app.state.settings, fields, form)
     if errors:
         db.rollback()
         submitted = {k: v for k, v in form.items() if isinstance(v, str)}
@@ -419,10 +473,65 @@ async def save_integration(request: Request, db: DB, auth: AdminAuth, group: str
         request,
         db,
         "integrations",
-        fields_of("integrations", group),
+        [FIELDS[k] for k in _form_keys(group)],
         error_group=group,
         actor=auth.user,
     )
+
+
+def _restore_in_lists(db, settings: Settings, group: str) -> None:
+    """A service switched on again is put back at the end of the lists it was dropped from (the
+    Services page does not offer a service that is off, so saving it leaves it out)."""
+    name = {"coverart": "coverartarchive"}.get(group, group)
+    for key, known in CAPABILITIES.values():
+        listed = [p for p in str(getattr(settings, key, "")).split(",") if p]
+        if name in known and name not in listed:
+            set_setting(db, STORAGE_PREFIX + key, ",".join([*listed, name]))
+
+
+@router.post("/integrations/{group}/switch")
+async def switch_integration(
+    request: Request,
+    db: DB,
+    auth: AdminAuth,
+    group: str,
+    enabled: Annotated[str, Form()] = "",
+):
+    """Switch a service on or off: saved at once, no Save button. Answers with the switch alone
+    (for HTMX) or goes back to the page."""
+    key = switch_key(group) if group in GROUPS else None
+    if key is None:
+        raise HTTPException(status_code=404, detail="not_found")
+    settings: Settings = request.app.state.settings
+    on = enabled.strip().lower() in ("1", "true", "on", "yes")
+    code = _plex_switch_error(settings, on) if group == "plex" else None
+    if code is None:
+        set_setting(db, STORAGE_PREFIX + key, on)
+        if on:
+            _restore_in_lists(db, settings, group)
+        audit.record(
+            db,
+            auth.user,
+            "settings.saved",
+            target_type="settings",
+            label="integrations",
+            details={"section": "integrations", "fields": [key]},
+        )
+        db.commit()
+        settings = apply_runtime_config(request.app)
+    if is_htmx(request):
+        view = {
+            "on": bool(getattr(settings, key)),
+            "key": key,
+            "error": f"settings.error.{code}" if code else None,
+        }
+        return render(request, "settings/_switch.html", {"group": group, "sw": view})
+    target = (
+        f"/settings/integrations?error={code}"
+        if code
+        else "/settings/integrations?flash=settings_saved"
+    )
+    return RedirectResponse(target, status_code=303)
 
 
 @router.post("/services")
