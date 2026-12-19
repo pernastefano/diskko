@@ -300,6 +300,21 @@ def back_to_choosing(
         notify_request(db, request, REQ_AWAITING_CHOICE)
 
 
+def download_leftovers(db: Session, request: DownloadRequest) -> dict | None:
+    """What a download of this request leaves outside the database (the transfers in SLSKD and the
+    files in the downloads folder), for the job that cleans it up; None when no download has
+    started or the import already took over (it works on its own copy)."""
+    if request.status not in (
+        REQ_CANDIDATE_FOUND,
+        REQ_DOWNLOADING,
+        REQ_DOWNLOADED,
+        REQ_AWAITING_CHOICE,
+    ):
+        return None
+    transfers = [[f.username, f.transfer_id] for f in snapshot(db, request.id) if f.transfer_id]
+    return {"transfers": transfers, "dest_dir": request.dest_dir or f"{DEST_ROOT}/{request.id}"}
+
+
 def stop_download(db: Session, request: DownloadRequest) -> dict:
     """The user stops a download that is not getting anywhere (stuck at 80%, an endless remote
     queue): the candidate is dropped and the request goes back to the choice of a folder, with the
@@ -308,12 +323,11 @@ def stop_download(db: Session, request: DownloadRequest) -> dict:
     monitor). The next download goes to a new folder, so it cannot meet the files left behind."""
     if request.status not in (REQ_CANDIDATE_FOUND, REQ_DOWNLOADING):
         raise RequestError("request_not_downloading")
-    transfers = [[f.username, f.transfer_id] for f in snapshot(db, request.id) if f.transfer_id]
-    old_dir = request.dest_dir or f"{DEST_ROOT}/{request.id}"
+    leftovers = download_leftovers(db, request) or {"transfers": [], "dest_dir": None}
     back_to_choosing(
         db, request.id, dest_dir=f"{DEST_ROOT}/{request.id}-{int(time.time())}", notify=False
     )
-    return {"transfers": transfers, "dest_dir": old_dir}
+    return leftovers
 
 
 def begin_reconcile(db: Session, request: DownloadRequest) -> None:

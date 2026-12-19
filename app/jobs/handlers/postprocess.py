@@ -304,17 +304,12 @@ async def postprocess(ctx: JobContext) -> None:
         if choice == downloads_svc.RELEASE_REJECT:
             raise ImportRejected("you chose not to import this download")
         if choice == downloads_svc.RELEASE_DISCARD:
-            # the folder was no good: it is set aside (the quarantine page can still give it back)
-            # and the request goes back to the search, with the other candidates and the search
-            # by hand
-            moved = await asyncio.to_thread(
-                lib.quarantine,
-                source,
-                lib.quarantine_root(settings),
-                request_id,
-                "discarded to search another folder",
+            # the folder was no good: its files are deleted and the request goes back to the
+            # search, with the other candidates and the search by hand
+            deleted = await asyncio.to_thread(
+                lib.delete_request_files, settings, info["dest_dir"], request_id
             )
-            await ctx.log(f"The download was discarded (kept in {moved}): choose another folder")
+            await ctx.log(f"The download was discarded ({deleted} file(s) deleted): choose another")
             await ctx.run_db(_db(lambda db: downloads_svc.back_to_choosing(db, request_id)))
             await ctx.progress(100, "Waiting for you")
             return
@@ -370,6 +365,16 @@ async def postprocess(ctx: JobContext) -> None:
                 f"MusicBrainz release: {release.title} ({release.date or 'no date'}), as you "
                 f"chose: {len(pairs)} of {len(files)} file(s) matched a track"
             )
+            if not pairs:
+                raise ImportRejected("no file matches a track of the release you chose")
+            if len(pairs) < len(facts):  # only the files that stand for a track are imported
+                await ctx.log(
+                    f"{len(facts) - len(pairs)} file(s) match no track and are not imported",
+                    "warning",
+                )
+                keep = sorted(pairs)
+                facts = [facts[i] for i in keep]
+                pairs = {n: pairs[i] for n, i in enumerate(keep)}
         elif releases:
             chosen = choose_release(releases, facts, group["title"])
             if chosen is None and choice != downloads_svc.RELEASE_RECONCILE:

@@ -141,8 +141,10 @@ page of an album you own, to get a better quality). The request appears under **
    **Choose one** and you pick a candidate with **Download this**.
 3. **Downloading**, with a progress bar, then **Downloaded**. A source that goes offline, stalls or keeps you queued for
    hours is skipped for the next candidate. If one gets stuck anyway (say at 80%), **Stop and choose
-   another candidate** drops that folder, takes its transfers out of SLSKD, sets what was received aside in the
-   quarantine and takes you back to the other candidates and the search by hand.
+   another candidate** drops that folder, takes its transfers out of SLSKD, **deletes what was received** and
+   takes you back to the other candidates and the search by hand. What a request downloaded is always deleted
+   when you cancel it, stop it, discard it, retry it after a failure or when DISKKO gives up on a source, so
+   files of two downloads never end up side by side (and counted twice).
 4. **Processing** and **Importing**: files are checked, tagged from MusicBrainz, given cover art, named from the
    template and moved into your library in one step. Plex is told to scan that folder (the whole music section if it has to).
 5. **In library**: the album is no longer missing. With Plex as the library source the album is added to DISKKO as soon as Plex has it
@@ -155,16 +157,19 @@ at every release whatever its status, and always counts the release whose tracks
 shows. Files named after a vinyl side (`A1 - Title`) are recognised by the side number MusicBrainz
 gives.
 
-The request page then puts **the downloaded files (left) next to the tracks the release expects
-(right)**, for the release that fits best: each file beside its track, **No downloaded file** where a
-track has none, and **Track not in the release** on a file that is none of the tracks. From there:
+The request page then puts **the downloaded files next to the tracks the release expects**, for the
+release that fits best: one row per track with the downloaded file and its length, then the position,
+the name and the length of the expected track. **No downloaded file** shows where a track has none, and
+**Track not in the release** on a file that is none of the tracks. The buttons under the table, on one
+row:
 
-- **Use this release** imports with that pairing, **Import with the tags of the files** keeps the
-  titles and numbers the files have, **Do not import** sends the download to the quarantine.
-- **Discard the download and search another** sets the files aside in the quarantine
-  (administrators can give them back from there) and the request goes back to the choice of a
-  folder: the other candidates are still there, and you can search the network by hand.
+- **Use this release** imports **only the files that stand for a track** of the release, tagged from it
+  (a file with no track is not imported).
 - **Match by hand** opens the matching page.
+- **Discard the download and search another** deletes the downloaded files and the request goes back to
+  the choice of a folder: the other candidates are still there, and you can search the network by hand.
+- **Import without tagging** imports the files with the titles and numbers they already have.
+- **Do not import** sends the download to the quarantine (administrators can give it back from there).
 
 **Match by hand** lists the tracks of the release on the left and, on the right, a drop-down with the
 downloaded files for each track (the pairing the engine would make is already chosen). Choosing a

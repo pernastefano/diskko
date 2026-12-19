@@ -55,7 +55,7 @@
       <h2 class="mb-1 text-lg font-semibold">{{ t('requests.release.title') }}</h2>
       <p class="mb-3 max-w-3xl text-sm text-slate-600">{{ t('requests.release.intro') }}</p>
       {% if downloaded %}{% include "_request_match.html" %}{% endif %}
-      <div class="mb-4 flex flex-wrap items-center gap-3">
+      <div class="flex flex-wrap items-center gap-2" data-release-actions>
         <form method="post" action="/requests/{{ r.id }}/release">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="choice" value="{{ downloaded.release.mbid }}">
           <button class="rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700" data-use-release>{{ t('requests.release.use') }}</button>
@@ -65,12 +65,9 @@
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="choice" value="discard">
           <button class="rounded-md border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-100" data-release-discard>{{ t('requests.release.discard') }}</button>
         </form>
-      </div>
-      <div class="flex flex-wrap gap-3">
         <form method="post" action="/requests/{{ r.id }}/release">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="choice" value="none">
           <button class="rounded-md border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-100" data-release-none>{{ t('requests.release.none') }}</button>
-          <span class="ml-1 text-xs text-slate-500">{{ t('requests.release.none_hint') }}</span>
         </form>
         <form method="post" action="/requests/{{ r.id }}/release" onsubmit="return confirm('{{ t('requests.release.reject_confirm')|e }}')">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="choice" value="reject">
@@ -141,7 +138,7 @@
     </div>
   {% endif %}
 
-  {% if files %}
+  {% if files and not choosing_release %}
     <h2 class="mb-2 text-lg font-semibold">{{ t('requests.files') }} <span class="text-sm font-normal text-slate-500">({{ files|length }})</span></h2>
     <ul class="divide-y divide-slate-100 rounded-lg border border-slate-200 bg-white text-sm shadow-sm">
       {% for f in files %}

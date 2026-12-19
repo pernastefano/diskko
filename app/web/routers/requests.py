@@ -14,6 +14,7 @@ from app.models import (
     MODES,
     REQ_ACTIVE,
     REQ_AWAITING_CHOICE,
+    REQ_FAILED,
     Artist,
     DownloadFile,
     DownloadRequest,
@@ -203,7 +204,11 @@ def _downloaded_match(state: dict) -> dict | None:
     option = reconcile_svc.pick_option(state)
     if option is None:
         return None
-    return {"release": option, "rows": reconcile_svc.side_by_side(state["files"], option)}
+    return {
+        "release": option,
+        "rows": reconcile_svc.side_by_side(state["files"], option),
+        "multi_disc": len({t["disc"] for t in option["track_list"]}) > 1,
+    }
 
 
 def _ensure_tracklist(request: Request, db: DB, auth, req: DownloadRequest) -> None:
@@ -419,12 +424,21 @@ def request_cancel(
     next: Annotated[str, Form()] = "",
 ):
     req = _get(db, auth, request_id)
+    leftovers = svc.download_leftovers(db, req)  # read before the request changes
     try:
         job_ids = svc.cancel_request(db, req)
     except svc.RequestError as exc:
         return RedirectResponse(f"/requests/{request_id}?error={exc.code}", status_code=303)
     for job_id in job_ids:  # stops a running job at its next check; a queued one is dropped
         engine.request_cancel(db, job_id)
+    if leftovers is not None:  # what was already downloaded goes: nothing keeps it for later
+        engine.enqueue(
+            db,
+            "stop_download",
+            {"request_id": req.id, **leftovers},
+            created_by=auth.user.id,
+            label=_label(db, req)[:255],
+        )
     audit.record(
         db,
         auth.user,
@@ -544,6 +558,18 @@ def request_retry(
         upgrade_from=old.upgrade_from,  # a retried upgrade is still an upgrade
     )
     if created:
+        if old.status == REQ_FAILED:  # the files the failed request left are of no use any more
+            engine.enqueue(
+                db,
+                "stop_download",
+                {
+                    "request_id": old.id,
+                    "transfers": [],
+                    "dest_dir": old.dest_dir or f"{svc.DEST_ROOT}/{old.id}",
+                },
+                created_by=auth.user.id,
+                label=_label(db, old)[:255],
+            )
         _ensure_tracklist(request, db, auth, new)
         engine.enqueue(
             db,

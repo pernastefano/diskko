@@ -42,6 +42,7 @@ from app.models import (
 )
 from app.services import downloads as svc
 from app.services.candidate_selection import group_by_subdir
+from app.services.importer import library_import as lib
 
 MAX_ATTEMPTS = 3
 ATTACH_WAIT = 90.0  # how long SLSKD may take to list the transfers it was just asked for
@@ -125,6 +126,7 @@ async def _run(ctx: JobContext, client: SlskdClient, request_id: int) -> None:
             reason = str(exc)
             await ctx.log(f"Giving up on this candidate: {reason}", "warning")
             await _remove_transfers(ctx, client, request_id)
+            await _purge_files(ctx, request_id)
             more = await ctx.run_db(
                 _db(lambda db, why=reason: svc.next_candidate(db, request_id, why))
             )
@@ -149,6 +151,26 @@ async def _run(ctx: JobContext, client: SlskdClient, request_id: int) -> None:
                 )
                 await ctx.log("Download complete: the import was queued")
             return
+
+
+async def _purge_files(ctx: JobContext, request_id: int) -> None:
+    """Delete what an earlier download of this request left in its folder, so that the files of
+    two downloads never end up side by side (and counted twice)."""
+
+    def folder(db):
+        request = db.get(DownloadRequest, request_id)
+        return request.dest_dir if request else None
+
+    dest_dir = await ctx.run_db(folder)
+    try:
+        deleted = await asyncio.to_thread(
+            lib.delete_request_files, ctx.settings, dest_dir, request_id
+        )
+    except OSError as exc:
+        await ctx.log(f"Could not clean the download folder: {exc}", "warning")
+        return
+    if deleted:
+        await ctx.log(f"{deleted} file(s) of an earlier download were deleted")
 
 
 async def _download_candidate(
@@ -176,6 +198,8 @@ async def _download_candidate(
             svc.create_files(db, request, candidate)
         svc.downloading(db, request_id)
 
+    if not files:  # a fresh start (not a resume after a restart): nothing old may be in the folder
+        await _purge_files(ctx, request_id)
     await ctx.run_db(_db(begin))
     files = await ctx.run_db(lambda db: svc.snapshot(db, request_id))
 

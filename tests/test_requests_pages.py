@@ -631,7 +631,7 @@ def test_another_users_download_cannot_be_stopped(admin_client, user_client, db,
     assert db.get(DownloadRequest, rid).status == "downloading"
 
 
-async def test_the_stop_job_takes_the_transfers_out_and_sets_the_files_aside(
+async def test_the_stop_job_takes_the_transfers_out_and_deletes_the_files(
     settings, session_factory, tmp_path
 ):
     import asyncio
@@ -663,9 +663,8 @@ async def test_the_stop_job_takes_the_transfers_out_and_sets_the_files_aside(
         await worker.stop()
     assert job.status == "succeeded", job.error
     assert gone.called
-    assert not folder.exists()  # set aside, not left where the next download looks
-    kept = downloads / "diskko" / "quarantine" / "7"
-    assert (kept / "01 - half.flac").exists() and "stopped" in (kept / "REASON.txt").read_text()
+    assert folder.is_dir() and not list(folder.iterdir())  # emptied: the next download starts clean
+    assert not (downloads / "diskko" / "quarantine").exists()  # deleted, not set aside
 
 
 # ------------------------------------------------------- one line for each album
@@ -714,3 +713,58 @@ def test_two_people_asking_for_the_same_album_each_keep_their_line(
     request_it(user_client, album_ids, headers=HX)
     page = admin_client.get("/requests").text
     assert page.count("data-request=") == 2  # an administrator sees both, they are not one's retry
+
+
+# ------------------------------------------------- what was downloaded goes when the download goes
+
+
+def test_cancelling_a_download_queues_the_cleanup_of_its_files(admin_client, db, album_ids):
+    rid = downloading(db, album_ids, admin_client)
+    post(admin_client, f"/requests/{rid}/cancel", page=f"/requests/{rid}")
+    db.expire_all()
+    assert db.get(DownloadRequest, rid).status == "cancelled"
+    [job] = jobs(db, "stop_download")
+    payload = json.loads(job.payload_json)
+    assert payload["request_id"] == rid and payload["dest_dir"] == f"diskko/{rid}"
+    assert len(payload["transfers"]) == 10  # the transfers go from SLSKD too
+
+
+def test_cancelling_before_any_download_has_nothing_to_clean(admin_client, db, album_ids):
+    request_it(admin_client, album_ids, headers=HX)
+    [req] = requests_in(db)
+    post(admin_client, f"/requests/{req.id}/cancel", page=f"/requests/{req.id}")
+    db.expire_all()
+    assert db.get(DownloadRequest, req.id).status == "cancelled"
+    assert jobs(db, "stop_download") == []
+
+
+def test_retrying_a_failed_request_deletes_the_files_it_left(admin_client, db, album_ids):
+    request_it(admin_client, album_ids, headers=HX)
+    [req] = requests_in(db)
+    req.status, req.dest_dir = "failed", f"diskko/{req.id}"
+    db.commit()
+    post(admin_client, f"/requests/{req.id}/retry", {"query": "x y"}, page=f"/requests/{req.id}")
+    [job] = jobs(db, "stop_download")
+    payload = json.loads(job.payload_json)
+    assert payload["request_id"] == req.id and payload["transfers"] == []
+
+
+def test_the_download_folder_is_emptied_but_never_the_quarantine(tmp_path, settings):
+    from app.services.importer import library_import as lib
+
+    downloads = tmp_path / "downloads"
+    folder = downloads / "diskko" / "5"
+    (folder / "CD1").mkdir(parents=True)
+    (folder / "CD1" / "01.flac").write_bytes(b"x")
+    (folder / "02.flac").write_bytes(b"x")
+    quarantined = downloads / "diskko" / "quarantine" / "9"
+    quarantined.mkdir(parents=True)
+    (quarantined / "01.flac").write_bytes(b"x")
+    cfg = settings.model_copy(update={"downloads_dir": str(downloads), "quarantine_dir": ""})
+    assert lib.delete_request_files(cfg, "diskko/5", 5) == 2
+    assert folder.is_dir() and not list(folder.iterdir())
+    assert lib.delete_request_files(cfg, "diskko/5", 5) == 0  # nothing left, no error
+    assert lib.delete_request_files(cfg, "diskko/quarantine", 5) == 0  # never the quarantine
+    assert (quarantined / "01.flac").exists()
+    assert lib.delete_request_files(cfg, "../../etc", 5) == 0  # outside the downloads area
+    assert lib.delete_request_files(cfg, "diskko/404", 404) == 0  # a folder that is not there

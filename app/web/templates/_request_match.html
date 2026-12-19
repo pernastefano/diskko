@@ -6,21 +6,33 @@
     <span class="text-xs text-slate-500">{{ [rel.date, rel.country, t('requests.release.tracks', n=rel.tracks)]|select|join(' · ') }}
       · <a class="hover:underline" rel="noopener noreferrer" target="_blank" href="https://musicbrainz.org/release/{{ rel.mbid }}">MusicBrainz ↗</a></span></p>
   <p class="mb-2 text-xs {{ 'text-green-700' if not rel.missing and not rel.unmatched else 'text-amber-800' }}" data-match-fit>{{ t('requests.release.fit', paired=rel.paired, files=rel.paired + rel.unmatched|length) }}</p>
-  <table class="w-full table-fixed text-xs sm:text-sm">
+  <table class="w-full table-fixed text-xs sm:text-sm" data-match-table>
+    <colgroup><col><col class="w-14"><col class="w-12"><col><col class="w-14"></colgroup>
     <thead class="text-left text-xs uppercase tracking-wide text-slate-500">
-      <tr><th class="w-1/2 py-1 pr-3">{{ t('requests.match.col.files') }}</th><th class="w-1/2 py-1">{{ t('requests.match.col.tracks') }}</th></tr>
+      <tr>
+        <th class="py-1 pr-2">{{ t('requests.match.col.file') }}</th>
+        <th class="py-1 pr-3 text-right">{{ t('requests.match.col.file_length') }}</th>
+        <th class="py-1 pr-2">{{ t('requests.match.col.position') }}</th>
+        <th class="py-1 pr-2">{{ t('requests.match.col.track') }}</th>
+        <th class="py-1 text-right">{{ t('requests.match.col.track_length') }}</th>
+      </tr>
     </thead>
     <tbody class="divide-y divide-slate-100">
       {% for row in downloaded.rows %}
         <tr class="{{ '' if row.kind == 'paired' else 'bg-amber-50' }}" data-row="{{ row.kind }}" {% if row.kind != 'no_file' %}data-downloaded-file{% else %}data-missing-track{% endif %}>
-          <td class="break-words py-1 pr-3 align-top">
-            {% if row.file %}{{ row.file.name.split('/')[-1] }}{% if row.file.seconds %} <span class="whitespace-nowrap text-xs tabular-nums text-slate-500">{{ row.file.seconds // 60 }}:{{ '%02d' % (row.file.seconds % 60) }}</span>{% endif %}
-            {% else %}<span class="text-amber-800">{{ t('requests.match.no_file') }}</span>{% endif %}
-          </td>
-          <td class="break-words py-1 align-top">
-            {% if row.track %}{{ row.track.number or row.track.position }} · {{ row.track.title }}{% if row.track.seconds %} <span class="whitespace-nowrap text-xs tabular-nums text-slate-500">{{ row.track.seconds // 60 }}:{{ '%02d' % (row.track.seconds % 60) }}</span>{% endif %}
-            {% else %}<span class="text-amber-800">{{ t('requests.match.extra') }}</span>{% endif %}
-          </td>
+          {% if row.file %}
+            <td class="break-words py-1 pr-2 align-top" data-col="file">{{ row.file.name.split('/')[-1] }}</td>
+            <td class="whitespace-nowrap py-1 pr-3 text-right align-top tabular-nums text-slate-500" data-col="file-length">{% if row.file.seconds %}{{ row.file.seconds // 60 }}:{{ '%02d' % (row.file.seconds % 60) }}{% endif %}</td>
+          {% else %}
+            <td class="py-1 pr-2 align-top text-amber-800" colspan="2" data-col="file">{{ t('requests.match.no_file') }}</td>
+          {% endif %}
+          {% if row.track %}
+            <td class="whitespace-nowrap py-1 pr-2 align-top tabular-nums text-slate-500" data-col="position">{{ (row.track.disc ~ '-') if downloaded.multi_disc }}{{ row.track.number or row.track.position }}</td>
+            <td class="break-words py-1 pr-2 align-top" data-col="track">{{ row.track.title }}</td>
+            <td class="whitespace-nowrap py-1 text-right align-top tabular-nums text-slate-500" data-col="track-length">{% if row.track.seconds %}{{ row.track.seconds // 60 }}:{{ '%02d' % (row.track.seconds % 60) }}{% endif %}</td>
+          {% else %}
+            <td class="py-1 align-top text-amber-800" colspan="3" data-col="track">{{ t('requests.match.extra') }}</td>
+          {% endif %}
         </tr>
       {% endfor %}
     </tbody>

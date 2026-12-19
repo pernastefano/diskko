@@ -214,8 +214,12 @@ async def test_the_files_are_checked_in_the_downloads_folder_when_it_is_mounted(
     request_id = make_request(session_factory)
     folder = Path(jsettings.downloads_dir) / "diskko" / str(request_id)
     folder.mkdir(parents=True)
-    for i in range(1, 11):
-        (folder / f"{i:02d} Track {i}.flac").write_bytes(b"x")
+
+    def receive(body):  # SLSKD writes the files as the transfers go (after the folder was cleaned)
+        for i in range(1, 11):
+            (folder / f"{i:02d} Track {i}.flac").write_bytes(b"x")
+
+    fake.on_enqueue = receive
     await run(jsettings, session_factory, fake, request_id)
     assert "All the files are in the downloads folder" in logs(
         session_factory, "download_monitor", request_id
@@ -763,3 +767,20 @@ def test_destinations_are_safe_relative_paths():
         ".._.._", "__"
     )[:0] + svc.destination("diskko/3", 3, "../../etc")
     assert "/" not in svc.safe_subdir("a/b\\c") and ".." not in svc.safe_subdir("..")
+
+
+async def test_a_new_download_starts_in_an_empty_folder(jsettings, session_factory, fake):
+    """Files an earlier download of the same request left behind are deleted before the new
+    transfers start, so the import never sees two downloads side by side."""
+    fake.responses = [flac_album("alice", GOOD)]
+    request_id = make_request(session_factory)
+    folder = Path(jsettings.downloads_dir) / "diskko" / str(request_id)
+    (folder / "old").mkdir(parents=True)
+    (folder / "old" / "01 Old Track.flac").write_bytes(b"x")
+    (folder / "99 Stale.flac").write_bytes(b"x")
+    await run(jsettings, session_factory, fake, request_id)
+    assert not list(folder.rglob("*.flac"))  # nothing old stays (SLSKD is a fake: no new files)
+    assert any(
+        "2 file(s) of an earlier download were deleted" in m
+        for m in logs(session_factory, "download_monitor", request_id)
+    )

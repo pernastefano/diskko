@@ -66,6 +66,28 @@ def request_dir(settings: Settings, dest_dir: str | None, request_id: int) -> Pa
     return resolved
 
 
+def delete_request_files(settings: Settings, dest_dir: str | None, request_id: int) -> int:
+    """Delete what was downloaded for a request: everything inside its folder under
+    <downloads>/diskko (the folder itself stays). The quarantine is never touched. Returns how
+    many files were removed; 0 when the folder is not there (or not where it must be)."""
+    try:
+        folder = request_dir(settings, dest_dir, request_id)
+    except ImportRejected:
+        return 0
+    keep = quarantine_root(settings).resolve()
+    if folder == keep or keep.is_relative_to(folder):
+        return 0
+    removed = 0
+    for child in sorted(folder.iterdir()):
+        if child.is_dir() and not child.is_symlink():
+            removed += sum(1 for p in child.rglob("*") if p.is_file())
+            shutil.rmtree(child, ignore_errors=True)
+        else:
+            removed += 1
+            child.unlink(missing_ok=True)
+    return removed
+
+
 def quarantine_root(settings: Settings) -> Path:
     custom = settings.quarantine_dir.strip()
     return Path(custom) if custom else Path(settings.downloads_dir) / DOWNLOAD_ROOT / "quarantine"

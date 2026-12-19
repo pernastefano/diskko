@@ -147,10 +147,8 @@ async def test_the_user_can_swap_two_tracks_and_leave_one_file_out(env, admin_cl
     job_id, job = await run_payload(env, payload)
     assert job.status == "succeeded", logs(factory, job_id)
     names = sorted(p.name for p in album_folder(music).glob("*.flac"))
-    assert (
-        names == ["01 - Middle Song.flac", "02 - Opening.flac", "03 - The Closer.flac"]
-        or len(names) == 3
-    )
+    # only the two files that stand for a track are imported; the third (no track) is left out
+    assert names == ["01 - Opening.flac", "02 - Middle Song.flac"]
     tagged = {
         FLAC(p)["title"][0]: FLAC(p)["tracknumber"][0] for p in album_folder(music).glob("*.flac")
     }
@@ -357,7 +355,7 @@ async def test_the_request_page_shows_the_downloaded_files_against_the_album(env
     assert "data-release-discard" in html
 
 
-async def test_discarding_the_download_sets_it_aside_and_goes_back_to_the_search(
+async def test_discarding_the_download_deletes_it_and_goes_back_to_the_search(
     env, admin_client, db
 ):
     settings, factory, music, downloads = env
@@ -385,8 +383,8 @@ async def test_discarding_the_download_sets_it_aside_and_goes_back_to_the_search
     assert row.status == "awaiting_choice" and not svc.release_options_of(row)
     assert [c.username for c in svc.candidates_of(row)] == ["bob"]  # not the one that was no good
     assert row.candidate_index == -1 and row.error is None
-    assert (downloads / "diskko" / "quarantine" / "1" / "REASON.txt").exists()
-    assert not (downloads / "diskko" / "1").exists()
+    assert not (downloads / "diskko" / "quarantine").exists()  # deleted, not set aside
+    assert not list((downloads / "diskko" / "1").glob("*"))  # nothing is left for the next download
     page = admin_client.get("/requests/1").text
     assert 'data-candidate="0"' in page and "bob" in page  # the others are there to choose from
     assert "data-downloaded-match" not in page and "data-release-choice" not in page
@@ -421,7 +419,14 @@ async def test_the_request_page_says_which_track_has_no_file_and_which_file_no_t
     html = admin_client.get("/requests/1").text
     assert "data-downloaded-match" in html and html.count("data-row=") == 4
     assert 'data-row="no_file"' in html and "No downloaded file" in html
-    assert "Bonus Track" in html and "Expected tracks" in html
+    assert "Bonus Track" in html and "Expected track" in html
+    head = html.split("data-match-table", 1)[1].split("</thead>", 1)[0]
+    for column in ("Downloaded file", "Length", "#", "Expected track"):
+        assert column in head, column
+    first = html.split('data-row="paired"', 1)[1].split("</tr>", 1)[0]
+    for cell in ("file", "file-length", "position", "track", "track-length"):
+        assert f'data-col="{cell}"' in first, cell  # file+length, position, name, length
+    assert "data-files" not in html and "requests.files" not in html
     # one release is shown (the best fit), not a list of alternatives
     assert html.count("data-use-release") == 1 and "data-release-tab" not in html
     assert "data-reconcile-link" in html and "data-release-discard" in html
@@ -615,3 +620,22 @@ async def test_a_list_that_has_no_fitting_release_is_read_again_before_asking(en
     assert "reading the releases from MusicBrainz again" in "\n".join(
         str(x) for x in logs(factory, job_id)
     )
+
+
+async def test_the_buttons_are_on_one_row_in_this_order_with_no_hint(env, admin_client):
+    await park(env)
+    html = admin_client.get("/requests/1").text
+    row = html.split("data-release-actions", 1)[1].split("</section>", 1)[0]
+    order = [
+        row.index(m)
+        for m in (
+            "data-use-release",
+            "data-reconcile-link",
+            "data-release-discard",
+            "data-release-none",
+            "data-release-reject",
+        )
+    ]
+    assert order == sorted(order)
+    assert "Import without tagging" in row and "Keeps the titles" not in html
+    assert "Downloaded files <span" not in html  # the plain list of files is not repeated below

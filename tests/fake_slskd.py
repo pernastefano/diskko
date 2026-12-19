@@ -87,6 +87,7 @@ class FakeSlskd:
         self.searches_by_text: dict[str, list[dict]] = {}
         self.search_bodies: list[dict] = []  # what every created search asked for
         self.auth = KEY
+        self.on_enqueue: Callable | None = None  # called with the body of every download request
 
     # ------------------------------------------------------------------- helpers
 
@@ -174,6 +175,8 @@ class FakeSlskd:
         user = body["username"]
         if user in self.offline:
             return httpx.Response(404, json="User offline")
+        if self.on_enqueue:
+            self.on_enqueue(body)
         failures = []
         for f in body["files"]:
             if f["filename"] in self.refuse:
