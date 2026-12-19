@@ -78,6 +78,9 @@ async def retag_album(ctx: JobContext) -> None:
         "replace_cover": bool(ctx.payload.get("replace_cover")),
         "release_mbid": str(ctx.payload.get("release_mbid") or "") or None,
     }
+    overrides = ctx.payload.get("overrides") or {}
+    if overrides:
+        options["overrides"] = overrides  # kept in the report so the form shows what was typed
     mode = "applied" if apply else "preview"
     settings = ctx.settings
     music = Path(settings.music_dir)
@@ -165,6 +168,7 @@ async def retag_album(ctx: JobContext) -> None:
         rename=options["rename"] and filesystem,
         file_template=settings.import_file_template,
         missing_files=info["absent"],
+        overrides=overrides,
     )
     if options["rename"] and not filesystem:
         plan.notes.append("rename_filesystem_only")

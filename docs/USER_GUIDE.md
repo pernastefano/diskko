@@ -84,16 +84,26 @@ or open **Manage matching**: a page for that album with three parts.
 ### Updating the tags of an album
 
 Administrators can re-tag an album that is already in the library: **Update tags** on the album
-page (only for albums matched to MusicBrainz with certainty, or chosen by hand). It works in two steps:
+page (only for albums matched to MusicBrainz with certainty, or chosen by hand). It opens a window
+and works in two steps:
 
-1. **Preview the changes** reads the files and the MusicBrainz release and shows, file by file,
-   the tags now and after (click a file to see them), the tracks of the release that have **no
-   file** in your library (a 10-file album against an 11-track release lists the missing track),
-   files that match no track (they are left alone) and what would happen to the cover. Nothing is
-   written. When several releases fit (the standard and the deluxe edition), pick the one to use
-   and preview again.
-2. **Apply these changes** writes the tags. Every file is written as a copy that is checked and
-   then replaces the original, so an error never leaves a half-written file.
+1. **The preview** starts by itself when the window opens. It reads the files and the MusicBrainz
+   release and shows, file by file, **every tag**: what the file has now, what it will have, and
+   whether the value is *added* (the file had none), *updated* or *removed*; fields that are already
+   right stay grey. It also lists the tracks of the release that have **no file** in your library
+   (a 10-file album against an 11-track release lists the missing track), files that match no track
+   (they are left alone) and what would happen to the cover. Nothing is written.
+   - **Choose the release**: pick the edition to use (standard, deluxe, a given country) in the
+     list at the top and press *Update the preview*.
+   - **Edit by hand**: *Values for the whole album* (album, album artist, date, release type,
+     compilation) are written in every file, and the title, artist, track and disc of each file can
+     be typed over the release's in its table. Press *Update the preview* to see the result; what you
+     typed is highlighted. A value that is not valid (an empty title, a date that is not a date) is
+     ignored and the preview says so. The MusicBrainz ids always come from the release.
+2. **Apply these changes** writes exactly what the last preview showed (it is disabled while you
+   have unsaved edits in the form, so you never write what you have not seen). Every file is
+   written as a copy that is checked and then replaces the original, so an error never leaves a
+   half-written file.
 
 Only the tags DISKKO manages (title, artists, album, track and disc numbers, date, release type,
 MusicBrainz ids) are changed: genre, lyrics, comments, ReplayGain and an existing embedded cover
@@ -130,28 +140,46 @@ page of an album you own, to get a better quality). The request appears under **
    quality. In automatic mode the best-scored one is downloaded; in manual mode the request stops on
    **Choose one** and you pick a candidate with **Download this**.
 3. **Downloading**, with a progress bar, then **Downloaded**. A source that goes offline, stalls or keeps you queued for
-   hours is skipped for the next candidate.
+   hours is skipped for the next candidate. If one gets stuck anyway (say at 80%), **Stop and choose
+   another candidate** drops that folder, takes its transfers out of SLSKD, sets what was received aside in the
+   quarantine and takes you back to the other candidates and the search by hand.
 4. **Processing** and **Importing**: files are checked, tagged from MusicBrainz, given cover art, named from the
    template and moved into your library in one step. Plex is told to scan that folder (the whole music section if it has to).
 5. **In library**: the album is no longer missing. With Plex as the library source the album is added to DISKKO as soon as Plex has it
    (no need to scan Plex again).
 
 When the files do not match a MusicBrainz release on their own (a different edition, odd file
-names, a missing track), nothing is thrown away: the request shows **Choose one** and its page lists
-the releases of the album with how many files match each. Pick the release to tag from, **Import
-with the tags of the files**, or **Do not import** (the download then goes to the quarantine).
-Files named after a vinyl side (`A1 - Title`) are recognised by the side number MusicBrainz gives.
-The page also shows **the downloaded files against the release that fits best**: which track each
-file stands for, the files with none (highlighted) and the tracks with no file. If the download is
-not the one you wanted, **Discard the download and search another** sets the files aside in the
-quarantine (administrators can give them back from there) and the request goes back to the choice
-of a folder: the other candidates are still there, and you can search the network by hand.
+names, a missing track), nothing is thrown away: the request shows **Choose one**. Before asking,
+DISKKO reads the releases of the album from MusicBrainz again (the copy it kept may be old), looks
+at every release whatever its status, and always counts the release whose tracks the album page
+shows. Files named after a vinyl side (`A1 - Title`) are recognised by the side number MusicBrainz
+gives.
 
-**Match by hand** (on the request page) shows the files next to the tracks of a release, with the
-pairing the engine would make: change the track of any file, leave a file out (it keeps its title),
-pick another release of the album, or, when MusicBrainz gave the wrong album, search MusicBrainz for
-another one and use it (the request then follows that album). Nothing is imported until you press
-**Import with this matching**.
+The request page then puts **the downloaded files (left) next to the tracks the release expects
+(right)**, for the release that fits best: each file beside its track, **No downloaded file** where a
+track has none, and **Track not in the release** on a file that is none of the tracks. From there:
+
+- **Use this release** imports with that pairing, **Import with the tags of the files** keeps the
+  titles and numbers the files have, **Do not import** sends the download to the quarantine.
+- **Discard the download and search another** sets the files aside in the quarantine
+  (administrators can give them back from there) and the request goes back to the choice of a
+  folder: the other candidates are still there, and you can search the network by hand.
+- **Match by hand** opens the matching page.
+
+**Match by hand** lists the tracks of the release on the left and, on the right, a drop-down with the
+downloaded files for each track (the pairing the engine would make is already chosen). Choosing a
+file for a track takes it away from the track it was on: a file stands for one track only. The files
+left with no track are listed under the table and keep their own title. Nothing is imported until
+you press **Import with this matching**.
+
+Below the table you can change the release or the album:
+
+- **Other releases of this album** reads every release MusicBrainz lists for it and shows, for each,
+  how many of your files fit and, when expanded, its tracks next to your files. **Use this
+  release** makes it the one shown.
+- **Is it another album?** searches MusicBrainz; every album found expands into its releases the
+  same way (they are read from MusicBrainz when you open it), and **Use this release** moves the
+  request to that album and release.
 
 Whenever a request waits for you, in manual mode or because the files do not match, you get a
 notification in the bell. When you choose a source to download, **Files** shows what the folder holds
@@ -205,7 +233,8 @@ two albums (the ones you own first, then the newest) of each similar artist DISK
 ## The mobile version
 
 Open `/m/` (or **Mobile version** in the footer) on a phone for a simplified DISKKO with four
-tabs: **Artists**, **Albums**, **Search** and **Requests**.
+tabs: **Artists**, **Albums**, **Search** and **Requests**. The artist and album lists load more
+by themselves as you scroll down.
 
 - An artist shows the top 10 tracks with their preview, the albums you own, the ones you miss
   (with **Request download**) and similar artists.
@@ -274,7 +303,7 @@ types counted as "missing" are the same for everyone and set by an administrator
 | An artist badge says *no data yet* | Its MusicBrainz sync has not run. Check **Jobs**, and that the MusicBrainz contact is set in Settings → Integrations. |
 | An artist is matched to the wrong namesake | **Artist management** → the artist → **Manage matching**, pick the right one or paste its MBID. |
 | "Too many failed attempts" at sign-in | Wait a few minutes; an administrator can also reset your password. |
-| A request says *No results* | The page lists the texts tried (the artist and album, the album alone, the artist's last name with the album, and the last name alone, which asks for many answers and keeps only the folders that are the album). Search again with a shorter text of your own (the artist's last name, or only the album title), or choose manually (set the mode to manual in Settings → Integrations). |
+| A request says *No results* | The page lists the texts tried (the artist and album, the album alone, the artist's last name with the album, and the last name alone, which asks for many answers and keeps only the folders that are the album). Change the text in the one search field of the request page (the artist's last name, or only the album title) and search again: the text is searched as it is on SLSKD. |
 | A request failed and files are in quarantine | Open the request: the reason and the folder are shown. Fix the cause (or accept a lower quality) and **Search again**. |
 | Plex does not show the new album | Check Plex under **Status**; if Plex sees the files at another path, set the path map in Settings → Integrations → Plex. |
 | The status icon is red | Click it, then **Check all now**: the failing service shows what went wrong. |

@@ -62,6 +62,7 @@ from app.services.importer.reconcile import (
 )
 from app.services.importer.tagging import Cover, TaggingError, TrackTags, can_tag
 from app.services.quality_profiles import load_profiles
+from app.services.tracklists import with_known_release
 
 MAX_ATTEMPTS = 3
 _UUID = "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
@@ -353,6 +354,7 @@ async def postprocess(ctx: JobContext) -> None:
         # ---- the MusicBrainz release this download is, and which file is which track
         facts = facts_of(files)
         releases = await load_releases(ctx, group)
+        releases = await ctx.run_db(_db(lambda db: with_known_release(db, group["id"], releases)))
         release = pairs = None
         if choice == downloads_svc.RELEASE_NONE:
             await ctx.log("Importing with the tags of the files, as you chose (no release)")
@@ -370,6 +372,14 @@ async def postprocess(ctx: JobContext) -> None:
             )
         elif releases:
             chosen = choose_release(releases, facts, group["title"])
+            if chosen is None and choice != downloads_svc.RELEASE_RECONCILE:
+                # the list may be an old copy of MusicBrainz's: read it again before asking
+                await ctx.log("No release fits: reading the releases from MusicBrainz again")
+                fresh = await load_releases(ctx, group, force=True)
+                fresh = await ctx.run_db(_db(lambda db: with_known_release(db, group["id"], fresh)))
+                if fresh:
+                    releases = fresh
+                    chosen = choose_release(releases, facts, group["title"])
             if chosen is None or choice == downloads_svc.RELEASE_RECONCILE:
                 # nothing fits on its own (or the user wants to see): the download is kept and the
                 # user is asked, instead of throwing the work away

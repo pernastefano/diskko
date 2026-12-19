@@ -2,13 +2,14 @@ import math
 from typing import Annotated
 from urllib.parse import urlencode
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import RedirectResponse
 
 from app.auth.deps import DB, AdminAuth, require_admin
 from app.jobs import engine, registry
 from app.jobs.errors import JobError
 from app.models import JOB_STATUSES, Job
+from app.services import audit
 from app.web.templating import is_htmx, render
 
 router = APIRouter(prefix="/admin/jobs", dependencies=[Depends(require_admin)])
@@ -104,6 +105,22 @@ def jobs_rows(
     return render(
         request, "admin/_jobs_rows.html", _list_context(db, type, status, q, routine, page)
     )
+
+
+@router.post("/cancel-queued")
+def jobs_cancel_queued(db: DB, auth: AdminAuth, type: Annotated[str, Form()] = ""):
+    """Cancel the jobs that are waiting in the queue; what is running goes on."""
+    job_type = type if type in registry.job_types() else None
+    cancelled = engine.cancel_queued(db, job_type=job_type)
+    audit.record(
+        db,
+        auth.user,
+        "jobs.queue_cancelled",
+        label=job_type or "",
+        details={"cancelled": cancelled, "type": job_type or ""},
+    )
+    db.commit()
+    return RedirectResponse("/admin/jobs?flash=jobs_queue_cancelled", status_code=303)
 
 
 def _get_job(db: DB, job_id: int) -> Job:

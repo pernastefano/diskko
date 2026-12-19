@@ -47,6 +47,7 @@ from app.services.albums import (
 )
 from app.services.downloads import slskd_configured
 from app.services.previews import preview_state
+from app.services.retag import ALBUM_FIELDS, FILE_FIELDS
 from app.services.track_info import describe as describe_track
 from app.services.tracklists import load_tracks, tracklist_state
 from app.web.routers.discovery import job_state, queue_job
@@ -468,6 +469,39 @@ def _enqueue_retag(
     notify_worker(request)
 
 
+def _overrides_from_form(form, stored: RetagReport | None, release_mbid: str) -> dict:
+    """The fields typed by hand: only the values that differ from what the release gives (the
+    `base` of the last preview). They are dropped when another release is chosen, because the
+    form still holds the values of the old one."""
+    if stored is None or stored.status != "ready":
+        return {}
+    options = json.loads(stored.options_json or "{}")
+    report = json.loads(stored.report_json or "{}")
+    if release_mbid != (options.get("release_mbid") or ""):
+        return {}
+    out: dict = {"album": {}, "files": {}}
+    for name, row in (report.get("album") or {}).items():
+        value = form.get(f"album_{name}")
+        if value is not None and name in ALBUM_FIELDS and value.strip() != (row.get("base") or ""):
+            out["album"][name] = value.strip()
+    for n, file in enumerate(report.get("files") or []):
+        base = {row["field"]: row.get("base", "") for row in file.get("fields") or []}
+        for name in FILE_FIELDS:
+            value = form.get(f"file_{n}_{name}")
+            if value is not None and name in base and value.strip() != base[name]:
+                out["files"].setdefault(file["name"], {})[name] = value.strip()
+    return {k: v for k, v in out.items() if v}
+
+
+def _panel(request: Request, db: DB, group: ReleaseGroup, album: LibraryAlbum, **extra):
+    ctx = _retag_context(db, group, album) | {"modal": bool(extra.pop("modal", False))}
+    return render(request, "_retag_report.html", ctx | extra)
+
+
+def _htmx(request: Request) -> bool:
+    return request.headers.get("hx-request") == "true"
+
+
 @router.get("/album/{group_id}/retag")
 def retag_page(request: Request, db: DB, auth: AdminAuth, group_id: int):
     group, album = _retag_target(db, group_id)
@@ -478,43 +512,64 @@ def retag_page(request: Request, db: DB, auth: AdminAuth, group_id: int):
     return render(request, "retag.html", ctx)
 
 
+@router.get("/album/{group_id}/retag/modal")
+def retag_modal(request: Request, db: DB, auth: AdminAuth, group_id: int):
+    """The content of the modal opened from the album page (the same panel as the page)."""
+    group, album = _retag_target(db, group_id)
+    artist = db.get(Artist, group.artist_id)
+    ctx = _retag_context(db, group, album) | {"artist": artist, "modal": True}
+    return render(request, "_retag_modal.html", ctx)
+
+
 @router.get("/album/{group_id}/retag/report")
 def retag_poll(request: Request, db: DB, auth: AdminAuth, group_id: int):
     group, album = _retag_target(db, group_id)
-    return render(request, "_retag_report.html", _retag_context(db, group, album))
+    return _panel(request, db, group, album, modal=request.query_params.get("modal") == "1")
 
 
 @router.post("/album/{group_id}/retag/preview")
-def retag_preview(
-    request: Request,
-    db: DB,
-    auth: AdminAuth,
-    group_id: int,
-    release_mbid: Annotated[str, Form()] = "",
-    rename: Annotated[str, Form()] = "",
-    replace_cover: Annotated[str, Form()] = "",
-):
-    """Queue the job that compares the tags with the MusicBrainz release (nothing is changed)."""
+async def retag_preview(request: Request, db: DB, auth: AdminAuth, group_id: int):
+    """Queue the job that compares the tags with the MusicBrainz release (nothing is changed).
+    Values typed in the form over the release's are kept for the preview."""
+    form = await request.form()
+    modal = form.get("modal") == "1"
     group, album = _retag_target(db, group_id)
     if eligible_error(album, group):
+        if _htmx(request):
+            return _panel(request, db, group, album, modal=modal)
         return RedirectResponse(f"/album/{group_id}/retag?error=retag_not_eligible", 303)
+    release_mbid = str(form.get("release_mbid") or "")
     options = {
         "release_mbid": release_mbid if _is_uuid(release_mbid) else "",
-        "rename": rename == "1",
-        "replace_cover": replace_cover == "1",
+        "rename": form.get("rename") == "1",
+        "replace_cover": form.get("replace_cover") == "1",
     }
+    stored = db.scalar(select(RetagReport).where(RetagReport.album_id == album.id))
+    if overrides := _overrides_from_form(form, stored, options["release_mbid"]):
+        options["overrides"] = overrides
     _enqueue_retag(request, db, auth, group, album, options, apply=False)
+    if _htmx(request):
+        return _panel(request, db, group, album, modal=modal)
     return RedirectResponse(f"/album/{group_id}/retag", status_code=303)
 
 
 @router.post("/album/{group_id}/retag/apply")
-def retag_apply(request: Request, db: DB, auth: AdminAuth, group_id: int):
-    """Write what the preview showed. Only possible right after a preview that is ready."""
+async def retag_apply(request: Request, db: DB, auth: AdminAuth, group_id: int):
+    """Write what the preview showed (its options and the values typed by hand, as they were
+    then). Only possible right after a preview that is ready."""
+    form = await request.form()
+    modal = form.get("modal") == "1"
     group, album = _retag_target(db, group_id)
     ctx = _retag_context(db, group, album)
     if eligible_error(album, group) or ctx["state"] != "ready" or ctx["mode"] != "preview":
+        if _htmx(request):
+            return _panel(
+                request, db, group, album, modal=modal, page_error="error.retag_no_preview"
+            )
         return RedirectResponse(f"/album/{group_id}/retag?error=retag_no_preview", 303)
     _enqueue_retag(request, db, auth, group, album, ctx["options"], apply=True)
+    if _htmx(request):
+        return _panel(request, db, group, album, modal=modal)
     return RedirectResponse(f"/album/{group_id}/retag", status_code=303)
 
 

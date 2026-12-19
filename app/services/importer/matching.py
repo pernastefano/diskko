@@ -116,6 +116,10 @@ def pair_partial(facts: list[FileFacts], release: ReleaseData) -> dict[int, Trac
     return pairs
 
 
+def _official(release: ReleaseData) -> bool:
+    return (release.status or "").lower() == "official"
+
+
 def pair_tracks(facts: list[FileFacts], release: ReleaseData) -> dict[int, TrackData] | None:
     """{index into `facts`: its track}, one to one, or None when some file has no certain track."""
     pairs = pair_partial(facts, release)
@@ -135,12 +139,20 @@ def choose_release(
         titles = sum(_similar(facts[i].title, t.title) for i, t in pairs.items())
         same_name = name_key(release.title) == name_key(album_title)
         candidates.append(
-            (-titles, not same_name, release.date or "9999", release.mbid, release, pairs)
+            (
+                -titles,
+                not same_name,
+                not _official(release),
+                release.date or "9999",
+                release.mbid,
+                release,
+                pairs,
+            )
         )
     if not candidates:
         return None
-    best = min(candidates, key=lambda c: c[:4])
-    return best[4], best[5]
+    best = min(candidates, key=lambda c: c[:5])
+    return best[5], best[6]
 
 
 @dataclass
@@ -174,6 +186,7 @@ def rank_releases(
             -len(c.pairs),
             c.release.mbid != tagged,
             abs(len(c.release.tracks) - len(facts)),
+            not _official(c.release),
             name_key(c.release.title) != name_key(album_title),
             c.release.date or "9999",
             c.release.mbid,

@@ -1,0 +1,16 @@
+{# The inside of the "update tags" modal of the album page. #}
+<div class="flex items-start justify-between gap-3 border-b border-slate-200 px-5 py-3">
+  <div>
+    <h2 class="text-lg font-semibold" data-retag-modal-title>{{ t('retag.title') }}</h2>
+    <p class="text-sm text-slate-500">{{ artist.name }} – {{ group.title }}</p>
+  </div>
+  <form method="dialog"><button type="submit" class="rounded p-1 text-slate-500 hover:bg-slate-100" aria-label="{{ t('action.close') }}" data-retag-close>✕</button></form>
+</div>
+<div class="max-h-[75vh] overflow-y-auto px-5 py-4">
+  <p class="mb-3 text-sm text-slate-600">{{ t('retag.intro') }}</p>
+  {% if not problem and state == 'none' %}
+    {# nothing was compared yet: do it as the modal opens (a preview changes nothing) #}
+    <div hx-post="/album/{{ group.id }}/retag/preview" hx-trigger="load" hx-target="#retag-report" hx-swap="outerHTML" hx-vals='{"modal": "1"}' data-retag-autostart></div>
+  {% endif %}
+  {% include "_retag_report.html" %}
+</div>

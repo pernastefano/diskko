@@ -48,13 +48,21 @@
         {% if album %}
           <a href="/admin/albums/{{ album.id }}/match" class="{{ btn('secondary') }}" data-album-match data-action="manage-matching">{{ icon('link', 'h-4 w-4') }}{{ t('action.manage_matching') }}</a>
           {% if group and album.match_status == 'matched' and group.source == 'musicbrainz' %}
-            <a href="/album/{{ group.id }}/retag" class="{{ btn('secondary') }}" data-album-retag data-action="update-tags">{{ icon('tag', 'h-4 w-4') }}{{ t('action.update_tags') }}</a>
+            <a href="/album/{{ group.id }}/retag" class="{{ btn('secondary') }}" data-album-retag data-action="update-tags"
+               hx-get="/album/{{ group.id }}/retag/modal" hx-target="#retag-modal-body" hx-swap="innerHTML"
+               hx-on::after-request="document.getElementById('retag-modal').showModal()">{{ icon('tag', 'h-4 w-4') }}{{ t('action.update_tags') }}</a>
           {% endif %}
         {% endif %}
       </div>
     {% endif %}
   </aside>
 </div>
+
+{% if user.is_admin and album and group and album.match_status == 'matched' and group.source == 'musicbrainz' %}
+  <dialog id="retag-modal" class="w-[min(64rem,calc(100vw-1.5rem))] rounded-lg bg-white p-0 shadow-xl backdrop:bg-black/50" data-retag-modal-dialog>
+    <div id="retag-modal-body"></div>
+  </dialog>
+{% endif %}
 
 {% if copies %}
   <section class="mt-6 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900" data-copies>

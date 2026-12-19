@@ -184,6 +184,8 @@ async def test_browse_releases_everything_follows_the_pages(settings, session_fa
     # reading stops after MAX_RELEASE_PAGES pages
     assert [p.get("offset") for p in seen] == [None, "5", "10"]
     assert all(p["limit"] == "100" for p in seen) and len(releases) == 15
+    # matching files needs every release, a promo or an unlabeled edition included
+    assert all("status" not in p for p in seen)
 
 
 async def test_browse_releases_of_an_unknown_group(settings, session_factory):

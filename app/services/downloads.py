@@ -2,10 +2,11 @@
 
 import json
 import re
+import time
 from dataclasses import dataclass
 
-from sqlalchemy import delete, select
-from sqlalchemy.orm import Session
+from sqlalchemy import delete, exists, select
+from sqlalchemy.orm import Session, aliased
 
 from app.integrations.slskd_client import Transfer, is_failed, is_succeeded
 from app.models import (
@@ -273,7 +274,9 @@ def choose_release_option(
     return choice
 
 
-def back_to_choosing(db: Session, request_id: int) -> None:
+def back_to_choosing(
+    db: Session, request_id: int, *, dest_dir: str | None = None, notify: bool = True
+) -> None:
     """The download was discarded (its files are in the quarantine): the request goes back to the
     choice of a folder, without the one that was no good. The user may pick another candidate or
     search the network by hand."""
@@ -286,14 +289,31 @@ def back_to_choosing(db: Session, request_id: int) -> None:
     request.candidates_json = json.dumps([c.to_dict() for c in kept])
     request.candidate_index = -1
     request.release_options_json = None
-    request.dest_dir = None
+    request.dest_dir = dest_dir
     request.progress = 0.0
     request.error = None
     request.status = REQ_AWAITING_CHOICE
     db.execute(delete(DownloadFile).where(DownloadFile.request_id == request_id))
     db.flush()
     resolve_choice(db, request_id)
-    notify_request(db, request, REQ_AWAITING_CHOICE)
+    if notify:
+        notify_request(db, request, REQ_AWAITING_CHOICE)
+
+
+def stop_download(db: Session, request: DownloadRequest) -> dict:
+    """The user stops a download that is not getting anywhere (stuck at 80%, an endless remote
+    queue): the candidate is dropped and the request goes back to the choice of a folder, with the
+    others and the search by hand. Returns what the cleanup job needs: the transfers to take out
+    of SLSKD and the folder the abandoned files are in (the caller queues the job, and stops the
+    monitor). The next download goes to a new folder, so it cannot meet the files left behind."""
+    if request.status not in (REQ_CANDIDATE_FOUND, REQ_DOWNLOADING):
+        raise RequestError("request_not_downloading")
+    transfers = [[f.username, f.transfer_id] for f in snapshot(db, request.id) if f.transfer_id]
+    old_dir = request.dest_dir or f"{DEST_ROOT}/{request.id}"
+    back_to_choosing(
+        db, request.id, dest_dir=f"{DEST_ROOT}/{request.id}-{int(time.time())}", notify=False
+    )
+    return {"transfers": transfers, "dest_dir": old_dir}
 
 
 def begin_reconcile(db: Session, request: DownloadRequest) -> None:
@@ -308,7 +328,7 @@ def begin_reconcile(db: Session, request: DownloadRequest) -> None:
     resolve_choice(db, request.id)
 
 
-def switch_group(db: Session, request: DownloadRequest, group) -> None:
+def switch_group(db: Session, request: DownloadRequest, group, prefer: str | None = None) -> None:
     """The user says the files are another album (release group) than the one requested: the
     request follows it, and a job reads that album's releases (the state is `loading` until then).
     The caller queues the job."""
@@ -322,6 +342,7 @@ def switch_group(db: Session, request: DownloadRequest, group) -> None:
         group={"id": group.id, "mbid": group.mbid, "title": group.title},
         options=[],
         loading=True,
+        preferred=prefer or None,
     )
     request.release_options_json = json.dumps(state)
     db.flush()
@@ -393,6 +414,31 @@ def cancel_request(db: Session, request: DownloadRequest) -> list[int]:
     return list(
         db.scalars(
             select(Job.id).where(Job.dedupe_key.in_(keys), Job.status.in_(("queued", "running")))
+        )
+    )
+
+
+def only_latest(stmt):
+    """Limit a query on requests to the latest request of each album and person: a request that
+    was retried, or asked for again after it failed, shows once, with its latest state."""
+    newer = aliased(DownloadRequest)
+    return stmt.where(
+        ~exists().where(
+            newer.release_group_id == DownloadRequest.release_group_id,
+            newer.user_id == DownloadRequest.user_id,
+            newer.id > DownloadRequest.id,
+        )
+    )
+
+
+def monitor_job_ids(db: Session, request_id: int) -> list[int]:
+    """The running or queued download monitor of a request (to stop when its download is)."""
+    return list(
+        db.scalars(
+            select(Job.id).where(
+                Job.dedupe_key == monitor_dedupe_key(request_id),
+                Job.status.in_(("queued", "running")),
+            )
         )
     )
 

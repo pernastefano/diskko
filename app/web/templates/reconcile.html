@@ -33,46 +33,47 @@
   <p class="mt-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900" data-no-releases>{{ t('reconcile.no_releases') }}</p>
 {% else %}
   {% include "_reconcile_reload.html" %}
-  <h2 class="mb-2 mt-6 text-lg font-semibold">{{ t('reconcile.releases') }}</h2>
-  <ul class="mb-4 flex flex-wrap gap-2" data-release-tabs>
-    {% for o in options %}
-      <li><a href="/requests/{{ r.id }}/reconcile?release={{ o.mbid }}" data-release-tab="{{ o.mbid }}" {% if o.mbid == chosen.mbid %}aria-current="true"{% endif %}
-             class="block rounded-md px-3 py-1.5 text-sm {{ 'bg-indigo-600 text-white' if o.mbid == chosen.mbid else 'border border-slate-300 hover:bg-slate-100' }}">
-        {{ o.title }}{% if o.date %} · {{ o.date[:4] }}{% endif %}{% if o.country %} · {{ o.country }}{% endif %} · {{ t('requests.release.fit', paired=o.paired, files=state.files|length) }}</a></li>
-    {% endfor %}
-  </ul>
-
-  <form method="post" action="/requests/{{ r.id }}/reconcile/import" data-mapping-form>
+  {% set files_js = [] %}
+  {% for f in state.files %}{% set _ = files_js.append({'i': loop.index0, 'name': f.name.split('/')[-1]}) %}{% endfor %}
+  <form method="post" action="/requests/{{ r.id }}/reconcile/import" data-mapping-form class="mt-4"
+        x-data='{ picks: {{ picks|tojson }}, files: {{ files_js|tojson }},
+                  fileOf(v) { return v ? v.split("|")[0] : null },
+                  dedupe(key) { const f = this.fileOf(this.picks[key]); if (f === null) return;
+                                for (const k in this.picks) { if (k !== key && this.fileOf(this.picks[k]) === f) this.picks[k] = ""; } },
+                  get unassigned() { const used = new Set(Object.values(this.picks).filter(Boolean).map(v => v.split("|")[0]));
+                                     return this.files.filter(f => !used.has(String(f.i))); } }'>
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="release" value="{{ chosen.mbid }}">
-    <p class="mb-2 text-sm text-slate-500">{{ chosen.title }} · {{ t('requests.release.tracks', n=chosen.tracks) }}
-      · <a class="hover:underline" rel="noopener noreferrer" target="_blank" href="https://musicbrainz.org/release/{{ chosen.mbid }}">MusicBrainz ↗</a></p>
-    <div class="overflow-x-auto rounded-lg border border-slate-200 bg-white shadow-sm">
-      <table class="min-w-full divide-y divide-slate-200 text-sm">
-        <thead class="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
-          <tr><th class="px-3 py-2">{{ t('reconcile.col.file') }}</th><th class="px-3 py-2">{{ t('reconcile.col.tags') }}</th>
-              <th class="px-3 py-2 text-right">{{ t('requests.cand.length') }}</th><th class="px-3 py-2">{{ t('reconcile.col.track') }}</th></tr>
-        </thead>
-        <tbody class="divide-y divide-slate-100">
-          {% for f in state.files %}
-            {% set fi = loop.index0 %}{% set picked = chosen.pairs.get(f.name, '') %}
-            <tr data-file="{{ fi }}" class="{{ '' if picked else 'bg-amber-50' }}">
-              <td class="max-w-xs break-all px-3 py-2">{{ f.name }}<div class="text-xs text-slate-500">{{ f.ext|upper }}{% if f.size %} · {{ '%.1f'|format(f.size / 1048576) }} MB{% endif %}</div></td>
-              <td class="px-3 py-2 text-xs text-slate-600">{{ f.title }}{% if f.side %} · {{ f.side }}{% elif f.track_no %} · #{{ f.track_no }}{% endif %}{% if f.disc_no > 1 %} · CD {{ f.disc_no }}{% endif %}</td>
-              <td class="px-3 py-2 text-right tabular-nums text-slate-500">{% if f.seconds %}{{ f.seconds // 60 }}:{{ '%02d' % (f.seconds % 60) }}{% endif %}</td>
-              <td class="px-3 py-2">
-                <select name="map" class="w-full min-w-[16rem] rounded-md border border-slate-300 bg-white px-2 py-1 text-sm" data-track-select aria-label="{{ t('reconcile.col.track') }}">
-                  <option value="{{ fi }}|" {% if not picked %}selected{% endif %}>{{ t('reconcile.no_track') }}</option>
-                  {% for tr in chosen.track_list %}
-                    <option value="{{ fi }}|{{ tr.key }}" {% if tr.key == picked %}selected{% endif %}>{{ tr.number or tr.position }}{% if state.files|map(attribute='disc_no')|max > 1 or tr.disc > 1 %} (CD {{ tr.disc }}){% endif %} · {{ tr.title }}{% if tr.seconds %} · {{ tr.seconds // 60 }}:{{ '%02d' % (tr.seconds % 60) }}{% endif %}</option>
-                  {% endfor %}
-                </select>
-              </td>
-            </tr>
-          {% endfor %}
-        </tbody>
-      </table>
+    <p class="mb-2 text-sm text-slate-600" data-chosen-release>{{ chosen.title }}
+      <span class="text-xs text-slate-500">{{ [chosen.date, chosen.country, t('requests.release.tracks', n=chosen.tracks)]|select|join(' · ') }}
+        · <a class="hover:underline" rel="noopener noreferrer" target="_blank" href="https://musicbrainz.org/release/{{ chosen.mbid }}">MusicBrainz ↗</a></span></p>
+    <table class="w-full table-fixed rounded-lg border border-slate-200 bg-white text-xs shadow-sm sm:text-sm" data-manual-table>
+      <thead class="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
+        <tr><th class="w-1/2 px-3 py-2">{{ t('reconcile.col.expected') }}</th><th class="w-1/2 px-3 py-2">{{ t('reconcile.col.downloaded') }}</th></tr>
+      </thead>
+      <tbody class="divide-y divide-slate-100">
+        {% for tr in chosen.track_list %}
+          {% set picked = picks.get(tr.key, '') %}
+          <tr data-track="{{ tr.key }}" class="{{ '' if picked else 'bg-amber-50' }}">
+            <td class="break-words px-3 py-2 align-top">{{ tr.number or tr.position }}{% if state.files|map(attribute='disc_no')|max > 1 or tr.disc > 1 %} (CD {{ tr.disc }}){% endif %} · {{ tr.title }}{% if tr.seconds %} <span class="whitespace-nowrap text-xs tabular-nums text-slate-500">{{ tr.seconds // 60 }}:{{ '%02d' % (tr.seconds % 60) }}</span>{% endif %}</td>
+            <td class="px-3 py-2">
+              <select name="map" x-model="picks['{{ tr.key }}']" @change="dedupe('{{ tr.key }}')" class="w-full rounded-md border border-slate-300 bg-white px-2 py-1 text-sm" data-file-select aria-label="{{ t('reconcile.col.downloaded') }}">
+                <option value="" {% if not picked %}selected{% endif %}>{{ t('reconcile.no_file_option') }}</option>
+                {% for f in state.files %}
+                  <option value="{{ loop.index0 }}|{{ tr.key }}" {% if picked == loop.index0 ~ '|' ~ tr.key %}selected{% endif %}>{{ f.name.split('/')[-1] }}{% if f.seconds %} · {{ f.seconds // 60 }}:{{ '%02d' % (f.seconds % 60) }}{% endif %}</option>
+                {% endfor %}
+              </select>
+            </td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    <div class="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900" data-unassigned x-show="unassigned.length > 0"{% if not chosen.unmatched %} style="display:none"{% endif %}>
+      <p class="font-medium">{{ t('reconcile.unassigned') }}</p>
+      <ul class="mt-1 list-disc pl-5 text-xs">
+        <template x-for="f in unassigned" :key="f.i"><li x-text="f.name"></li></template>
+      </ul>
+      <noscript><ul class="mt-1 list-disc pl-5 text-xs">{% for name in chosen.unmatched %}<li>{{ name }}</li>{% endfor %}</ul></noscript>
     </div>
-    {% if chosen.missing %}<p class="mt-2 text-xs text-slate-500" data-missing>{{ t('requests.release.missing', list=chosen.missing|join(', ')) }}</p>{% endif %}
     <p class="mt-2 text-xs text-slate-500">{{ t('reconcile.hint') }}</p>
     <button class="mt-3 rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700" data-import-mapping>{{ t('reconcile.import') }}</button>
   </form>
@@ -80,6 +81,25 @@
 </div>
 
 {% if waiting and not state.loading %}
+{% if group.mbid and ':' not in group.mbid %}
+<section class="mt-8 rounded-lg border border-slate-200 bg-white p-4 shadow-sm" x-data="{ open: false }" data-this-album>
+  <div class="flex flex-wrap items-center justify-between gap-3">
+    <div class="min-w-0">
+      <h2 class="text-lg font-semibold">{{ t('reconcile.this_album.title') }}</h2>
+      <p class="text-sm text-slate-500">{{ t('reconcile.this_album.intro', title=group.title) }}</p>
+    </div>
+    <button type="button" class="inline-flex items-center gap-1 rounded-md border border-indigo-300 px-3 py-1.5 text-sm font-medium text-indigo-700 hover:bg-indigo-50"
+            @click="open = !open" :aria-expanded="open" data-show-releases
+            hx-post="/requests/{{ r.id }}/reconcile/releases" hx-trigger="click once" hx-target="#rel-this" hx-swap="innerHTML"
+            hx-vals='{{ {"rg": group.mbid, "q": q, "mode": mode, "scope": scope}|tojson|e }}'>
+      <svg class="h-4 w-4 transition-transform" :class="open ? 'rotate-90' : ''" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M7.21 14.77a.75.75 0 0 1 .02-1.06L11.17 10 7.23 6.29a.75.75 0 1 1 1.04-1.08l4.5 4.25a.75.75 0 0 1 0 1.08l-4.5 4.25a.75.75 0 0 1-1.06-.02Z" clip-rule="evenodd"/></svg>
+      {{ t('reconcile.releases.show') }}
+    </button>
+  </div>
+  <div id="rel-this" x-show="open" style="display:none" class="mt-3"></div>
+</section>
+{% endif %}
+
 <section class="mt-8" id="find" data-find-album>
   <h2 class="mb-1 text-lg font-semibold">{{ t('reconcile.find.title') }}</h2>
   <p class="mb-3 max-w-3xl text-sm text-slate-500">{{ t('reconcile.find.intro') }}</p>

@@ -24,6 +24,7 @@ from app.models import (
 )
 from app.services import audit, candidate_compare
 from app.services import downloads as svc
+from app.services.importer import reconcile as reconcile_svc
 from app.services.tracklists import load_tracks
 from app.web.routers.auth import safe_next
 from app.web.routers.jobs import notify_worker
@@ -80,7 +81,7 @@ def requests_page(
     """The list: an ordinary user sees their own requests, an administrator everybody's (and can
     pick one user). Filtered by state, 50 to a page."""
     status = status if status in FILTERS else "all"
-    stmt = select(DownloadRequest)
+    stmt = svc.only_latest(select(DownloadRequest))
     if not auth.user.is_admin:
         stmt = stmt.where(DownloadRequest.user_id == auth.user.id)
         user = ""
@@ -197,20 +198,12 @@ def _comparisons(candidates, expected: list[dict]) -> dict[int, candidate_compar
 
 
 def _downloaded_match(state: dict) -> dict | None:
-    """The downloaded files against the release that fits them best: the pairing the import would
-    make (what the user can change on the matching page)."""
-    best = state["options"][0] if state["options"] else None
-    if best is None:
+    """The downloaded files against the tracks of the release they fit best (or the one the user
+    picked): the pairing the import would make, which the matching page lets the user change."""
+    option = reconcile_svc.pick_option(state)
+    if option is None:
         return None
-    by_key = {t["key"]: t for t in best["track_list"]}
-    paired = best["pairs"]
-    rows = [{"file": f, "track": by_key.get(paired.get(f["name"], ""))} for f in state["files"]]
-    used = {paired.get(f["name"]) for f in state["files"]}
-    return {
-        "release": best,
-        "rows": rows,
-        "missing": [t for t in best["track_list"] if t["key"] not in used],
-    }
+    return {"release": option, "rows": reconcile_svc.side_by_side(state["files"], option)}
 
 
 def _ensure_tracklist(request: Request, db: DB, auth, req: DownloadRequest) -> None:
@@ -436,6 +429,45 @@ def request_cancel(
         db,
         auth.user,
         "request.cancelled",
+        target_type="request",
+        target_id=req.id,
+        label=_label(db, req),
+        details={"owner": _owner_name(db, req)},
+    )
+    db.commit()
+    notify_worker(request)
+    return RedirectResponse(_return_to(next, request_id), status_code=303)
+
+
+@router.post("/requests/{request_id}/stop")
+def request_stop_download(
+    request: Request,
+    db: DB,
+    auth: UserAuth,
+    request_id: int,
+    next: Annotated[str, Form()] = "",
+):
+    """Stop a download that is not getting anywhere and choose another candidate: the folder is
+    dropped from the list, the transfers and the files received are cleaned up by a job."""
+    req = _get(db, auth, request_id)
+    monitors = svc.monitor_job_ids(db, req.id)
+    try:
+        leftovers = svc.stop_download(db, req)
+    except svc.RequestError as exc:
+        return RedirectResponse(f"/requests/{request_id}?error={exc.code}", status_code=303)
+    engine.enqueue(
+        db,
+        "stop_download",
+        {"request_id": req.id, **leftovers},
+        created_by=auth.user.id,
+        label=_label(db, req)[:255],
+    )
+    for job_id in monitors:  # the monitor stops at its next check; a queued one is dropped
+        engine.request_cancel(db, job_id)
+    audit.record(
+        db,
+        auth.user,
+        "request.download_stopped",
         target_type="request",
         target_id=req.id,
         label=_label(db, req),

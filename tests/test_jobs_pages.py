@@ -245,3 +245,35 @@ def test_status_buttons_count_and_filter(admin_client, make_job, app):
     # a button keeps the other filters
     typed = admin_client.get("/admin/jobs?type=test.steps&status=queued").text
     assert 'href="/admin/jobs?type=test.steps&amp;status=failed"' in typed
+
+
+# ------------------------------------------------------------- cancelling the queued jobs
+
+
+def test_the_queued_jobs_can_be_cancelled_and_the_rest_stays(admin_client, make_job, app):
+    first, second, running = make_job(), make_job(), make_job()
+    with app.state.session_factory() as db:
+        engine.claim_next(db, "default")  # `first` starts
+    page = admin_client.get("/admin/jobs").text
+    assert "data-jobs-cancel-queued" in page and "(2)" in page  # `second` and `running`
+
+    r = post(admin_client, "/admin/jobs/cancel-queued", {}, page="/admin/jobs")
+    assert r.status_code == 303 and r.headers["location"].endswith("flash=jobs_queue_cancelled")
+    with app.state.session_factory() as db:
+        status = {j.id: j.status for j in db.scalars(select(Job)).all()}
+    assert status[first] == "running"  # a running job goes on
+    assert status[second] == STATUS_CANCELLED and status[running] == STATUS_CANCELLED
+    assert "data-jobs-cancel-queued" not in admin_client.get("/admin/jobs").text
+    assert "Cancelled the queued jobs" in admin_client.get("/admin/audit").text
+
+
+def test_an_unknown_type_in_the_form_means_all_the_queued_jobs(admin_client, make_job, app):
+    make_job()
+    post(admin_client, "/admin/jobs/cancel-queued", {"type": "no.such.type"}, page="/admin/jobs")
+    with app.state.session_factory() as db:
+        assert db.scalars(select(Job.status)).all() == [STATUS_CANCELLED]
+
+
+def test_only_an_admin_can_cancel_the_queue(user_client):
+    r = post(user_client, "/admin/jobs/cancel-queued", {}, page="/dashboard")
+    assert r.status_code == 403

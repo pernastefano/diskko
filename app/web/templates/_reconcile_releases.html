@@ -1,0 +1,52 @@
+{# needs: r, rg_mbid, releases_state (idle|loading|failed|not_configured|ready), fits [{o, rows, exact}], total, q, mode, scope, state #}
+<div class="rounded-md border border-slate-200 bg-slate-50 p-3 text-sm" data-releases="{{ rg_mbid }}" data-releases-state="{{ releases_state }}"
+     {% if releases_state == 'loading' %}hx-get="/requests/{{ r.id }}/reconcile/releases?rg={{ rg_mbid }}&{{ form_query }}" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
+  {% if releases_state == 'idle' or releases_state == 'failed' %}
+    {% if releases_state == 'failed' %}<span class="text-red-700">{{ t('reconcile.releases.failed') }}</span>{% endif %}
+    <button type="button" class="text-indigo-700 hover:underline" hx-post="/requests/{{ r.id }}/reconcile/releases" hx-target="closest [data-releases]" hx-swap="outerHTML"
+            hx-vals='{{ {"rg": rg_mbid, "q": q, "mode": mode, "scope": scope}|tojson|e }}'>{{ t('reconcile.releases.retry') }}</button>
+  {% elif releases_state == 'loading' %}
+    <span class="text-slate-500">{{ t('reconcile.releases.loading') }}</span>
+  {% elif releases_state == 'not_configured' %}
+    <span class="text-amber-800">{{ t('error.mb_not_configured') }}</span>
+  {% elif not fits %}
+    <span class="text-slate-500" data-no-releases>{{ t('reconcile.releases.none') }}</span>
+  {% else %}
+    <p class="mb-2 text-slate-600">{{ t('reconcile.releases.intro', n=total, files=state.files|length) }}</p>
+    <ul class="space-y-2">
+      {% for f in fits %}{% set o = f.o %}
+        <li class="rounded-md border border-slate-200 bg-white p-3" data-release="{{ o.mbid }}" data-exact="{{ 'yes' if f.exact else 'no' }}">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div class="min-w-0">
+              <span class="font-medium">{{ o.title }}</span>
+              <span class="text-xs text-slate-500">{{ [o.date, o.country, t('requests.release.tracks', n=o.tracks)]|select|join(' · ') }}
+                · <a class="hover:underline" rel="noopener noreferrer" target="_blank" href="https://musicbrainz.org/release/{{ o.mbid }}">MusicBrainz ↗</a></span>
+              <div class="text-xs {{ 'text-green-700' if f.exact else 'text-amber-800' }}" data-release-fit>{{ t('requests.release.fit', paired=o.paired, files=state.files|length) }}</div>
+            </div>
+            <form method="post" action="/requests/{{ r.id }}/reconcile/group">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <input type="hidden" name="choice" value="mbid:{{ rg_mbid }}"><input type="hidden" name="release" value="{{ o.mbid }}">
+              <input type="hidden" name="q" value="{{ q }}"><input type="hidden" name="mode" value="{{ mode }}"><input type="hidden" name="scope" value="{{ scope }}">
+              <button class="rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700" data-use-release>{{ t('reconcile.releases.use') }}</button>
+            </form>
+          </div>
+          <details class="mt-2"><summary class="cursor-pointer text-xs text-indigo-700">{{ t('reconcile.releases.tracks') }}</summary>
+            <table class="mt-2 w-full table-fixed text-xs" data-release-tracks>
+              <thead class="text-left uppercase tracking-wide text-slate-500">
+                <tr><th class="w-1/2 py-1 pr-3">{{ t('requests.match.col.tracks') }}</th><th class="w-1/2 py-1">{{ t('requests.match.col.files') }}</th></tr>
+              </thead>
+              <tbody class="divide-y divide-slate-100">
+                {% for row in f.rows %}
+                  <tr class="{{ '' if row.kind == 'paired' else 'bg-amber-50' }}" data-row="{{ row.kind }}">
+                    <td class="break-words py-1 pr-3 align-top">{% if row.track %}{{ row.track.number or row.track.position }} · {{ row.track.title }}{% if row.track.seconds %} <span class="whitespace-nowrap tabular-nums text-slate-500">{{ row.track.seconds // 60 }}:{{ '%02d' % (row.track.seconds % 60) }}</span>{% endif %}{% else %}<span class="text-amber-800">{{ t('requests.match.extra') }}</span>{% endif %}</td>
+                    <td class="break-words py-1 align-top">{% if row.file %}{{ row.file.name.split('/')[-1] }}{% else %}<span class="text-amber-800">{{ t('requests.match.no_file') }}</span>{% endif %}</td>
+                  </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </details>
+        </li>
+      {% endfor %}
+    </ul>
+  {% endif %}
+</div>

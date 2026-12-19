@@ -9,8 +9,9 @@ written as a copy that replaces the original once it has been checked.
 
 import contextlib
 import os
+import re
 import shutil
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -54,6 +55,26 @@ FIELDS = (
 )
 MAX_CANDIDATES = 12
 TMP_PREFIX = ".diskko-retag-"
+
+# What an admin may change by hand (the MusicBrainz ids come from the release, never from a form).
+EDITABLE = (
+    "title",
+    "artist",
+    "albumartist",
+    "album",
+    "track",
+    "tracktotal",
+    "disc",
+    "disctotal",
+    "date",
+    "compilation",
+    "releasetype",
+)
+ALBUM_FIELDS = ("album", "albumartist", "date", "releasetype", "compilation")  # one value for all
+FILE_FIELDS = ("title", "artist", "track", "disc")  # one value per file
+_REQUIRED = ("title", "artist", "albumartist", "album")
+_INTS = ("track", "tracktotal", "disc", "disctotal")
+_DATE = re.compile(r"\d{4}(-\d{2}(-\d{2})?)?")
 
 
 # ------------------------------------------------------------------------ reading
@@ -219,6 +240,92 @@ def planned_snapshot(tags: TrackTags) -> dict[str, str]:
     }
 
 
+def field_rows(current: dict[str, str], planned: dict[str, str], base: dict[str, str]) -> list:
+    """Every field with what the file has now, what it will have and how it changes: `same`,
+    `updated` (a value is replaced), `added` (there was none) or `removed`. `base` is the value
+    before any manual edit (so the form can tell what was edited)."""
+    rows = []
+    for name in FIELDS:
+        old, new = current.get(name, ""), planned.get(name, "")
+        if old == new:
+            kind = "same"
+        elif not old:
+            kind = "added"
+        elif not new:
+            kind = "removed"
+        else:
+            kind = "updated"
+        rows.append(
+            {
+                "field": name,
+                "old": old,
+                "new": new,
+                "base": base.get(name, ""),
+                "kind": kind,
+                "edited": new != base.get(name, ""),
+                "editable": name in EDITABLE,
+            }
+        )
+    return rows
+
+
+def set_field(tags: TrackTags, name: str, value: str) -> bool:
+    """Put a value typed by hand into the tags. False (nothing changed) when it is not valid."""
+    value = (value or "").strip()
+    if name in _REQUIRED and not value:
+        return False
+    if name in _INTS:
+        if value == "" and name in ("tracktotal", "disctotal"):
+            number = None
+        elif value.isdigit() and 0 < int(value) < 10000:
+            number = int(value)
+        else:
+            return False
+        attr = {"track": "track", "tracktotal": "track_total", "disc": "disc"}.get(
+            name, "disc_total"
+        )
+        setattr(tags, attr, number)
+        return True
+    if name == "date":
+        if value and not _DATE.fullmatch(value):
+            return False
+        tags.date = value or None
+    elif name == "compilation":
+        tags.compilation = value.lower() in ("1", "true", "yes", "on")
+    elif name == "releasetype":
+        tags.release_types = [v.strip().lower() for v in value.split(",") if v.strip()]
+    elif name in EDITABLE:
+        attr = {"albumartist": "album_artist"}.get(name, name)
+        setattr(tags, attr, value)
+    else:
+        return False
+    return True
+
+
+def apply_overrides(item: "Item", album: dict[str, str], files: dict[str, str]) -> list[str]:
+    """The values typed by hand over the tags planned for a file (the value of the file wins over
+    the one of the album). Returns the fields that were not valid and so were left as planned."""
+    refused = []
+    tags = item.tags
+    if tags is None:
+        return refused
+    for name, value in {**album, **files}.items():
+        if not set_field(tags, name, value):
+            refused.append(name)
+    if item.name is not None:
+        year = re.match(r"\d{4}", tags.date or "")
+        item.name = replace(
+            item.name,
+            artist=tags.artist,
+            album=tags.album,
+            title=tags.title,
+            track=tags.track,
+            disc=tags.disc,
+            year=int(year.group()) if year else item.name.year,
+        )
+    return refused
+
+
 def differences(current: dict[str, str], planned: dict[str, str]) -> list[dict[str, str]]:
     return [
         {"field": name, "old": current.get(name, ""), "new": planned.get(name, "")}
@@ -244,6 +351,8 @@ class Item:
     name: NameValues | None = None
     has_cover: bool = False
     current: dict[str, str] = field(default_factory=dict)
+    base: dict[str, str] = field(default_factory=dict)  # planned, before anything typed by hand
+    planned: dict[str, str] = field(default_factory=dict)
     changes: list[dict[str, str]] = field(default_factory=list)
     set_cover: bool = False
     new_name: str | None = None
@@ -265,6 +374,18 @@ class Plan:
     def to_write(self) -> list[Item]:
         return [i for i in self.items if i.state == "change" or i.set_cover]
 
+    def album_fields(self) -> dict[str, dict[str, str]]:
+        """The values shared by the album (the most common one over the files): what the release
+        gives (`base`) and what will be written (`new`)."""
+        planned = [i for i in self.items if i.planned]
+        out = {}
+        for name in ALBUM_FIELDS:
+            out[name] = {
+                "base": _majority([i.base.get(name, "") for i in planned]) or "",
+                "new": _majority([i.planned.get(name, "") for i in planned]) or "",
+            }
+        return out
+
     def report(self) -> dict[str, Any]:
         release = self.chosen.release if self.chosen else None
         return {
@@ -276,6 +397,7 @@ class Plan:
                     "state": i.state,
                     "track": _track_row(i.track),
                     "changes": i.changes,
+                    "fields": field_rows(i.current, i.planned, i.base) if i.planned else [],
                     "cover": i.set_cover,
                     "rename": i.new_name,
                     "error": i.error,
@@ -284,6 +406,7 @@ class Plan:
             ],
             "missing": [_track_row(t) for t in self.missing],
             "extra": [i.relative for i in self.items if i.state == "unmatched"],
+            "album": self.album_fields(),
             "cover": self.cover,
             "folder": (
                 {"to": self.folder_target.name, "parent": self.folder_target.parent.name}
@@ -360,6 +483,7 @@ def build(
     rename: bool = False,
     file_template: str = "",
     missing_files: int = 0,
+    overrides: dict | None = None,
 ) -> Plan:
     """What re-tagging the files of `folder` would do. `build_plan` is the import's function
     that turns paired files into their tags (passed in: the import handler owns it)."""
@@ -394,6 +518,17 @@ def build(
         path = sub_facts[k].file.path
         item = Item(path, sub_facts[k].file.relative, p.taggable, track=sub_pairs[k])
         item.tags, item.name = p.tags, p.name
+        if overrides and p.taggable:
+            item.base = planned_snapshot(p.tags)
+            refused = apply_overrides(
+                item,
+                overrides.get("album") or {},
+                (overrides.get("files") or {}).get(item.relative) or {},
+            )
+            for name in refused:
+                note = f"override_ignored:{name}"
+                if note not in notes:
+                    notes.append(note)
         if not p.taggable:
             item.state = "untaggable"
         else:
@@ -402,7 +537,9 @@ def build(
             except UnreadableAudio as exc:
                 item.state, item.error = "unreadable", str(exc)
             else:
-                item.changes = differences(item.current, planned_snapshot(p.tags))
+                item.planned = planned_snapshot(p.tags)
+                item.base = item.base or item.planned
+                item.changes = differences(item.current, item.planned)
                 item.state = "change" if item.changes else "same"
         items.append(item)
     for i, fact in enumerate(facts):

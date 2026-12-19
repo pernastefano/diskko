@@ -81,20 +81,66 @@ def release_option(release: ReleaseData, pairs: dict[int, TrackData], files: lis
 
 
 def build_state(
-    group: dict, files: list[dict], releases: list[ReleaseData], album_title: str
+    group: dict,
+    files: list[dict],
+    releases: list[ReleaseData],
+    album_title: str,
+    prefer: str | None = None,
 ) -> dict:
     """The state to keep: the album (release group) being matched, the files and the releases that
-    fit them best (the fullest pairing first)."""
+    fit them best (the fullest pairing first). `prefer` is the release the user picked (it is
+    kept among the options and shown first, even when others fit better)."""
     ranked = rank_releases(releases, _facts_of(files), album_title)
+    chosen = ranked[:MAX_RELEASE_OPTIONS]
+    if prefer and all(c.release.mbid != prefer for c in chosen):
+        chosen += [c for c in ranked if c.release.mbid == prefer]
     return {
         "group": {"id": group["id"], "mbid": group["mbid"], "title": group["title"]},
         "files": files,
-        "options": [
-            release_option(c.release, c.pairs, files) for c in ranked[:MAX_RELEASE_OPTIONS]
-        ],
+        "options": [release_option(c.release, c.pairs, files) for c in chosen],
         "loading": False,
         "full": True,  # every release of the album was read (an older state read the first 25)
+        "preferred": prefer if any(c.release.mbid == prefer for c in ranked) else None,
     }
+
+
+def pick_option(state: dict, release: str = "") -> dict | None:
+    """The release to show: the one asked for, else the one the user picked on the matching page,
+    else the best fit."""
+    options = state.get("options") or []
+    for wanted in (release, state.get("preferred")):
+        if wanted:
+            found = next((o for o in options if o["mbid"] == wanted), None)
+            if found is not None:
+                return found
+    return options[0] if options else None
+
+
+def side_by_side(files: list[dict], option: dict) -> list[dict]:
+    """The downloaded files against the tracks of a release, one row each:
+
+    paired     a file and the track it stands for
+    no_file    a track no file stands for
+    extra      a file that is none of the tracks of the release
+
+    Rows follow the tracks of the release; the files without a track come last."""
+    by_name = {f["name"]: f for f in files}
+    file_of_track = {key: by_name[name] for name, key in option["pairs"].items() if name in by_name}
+    rows: list[dict] = []
+    for track in option["track_list"]:
+        file = file_of_track.get(track["key"])
+        rows.append({"kind": "paired" if file else "no_file", "file": file, "track": track})
+    paired_names = set(option["pairs"])
+    rows += [
+        {"kind": "extra", "file": f, "track": None} for f in files if f["name"] not in paired_names
+    ]
+    return rows
+
+
+def options_for(files: list[dict], releases: list[ReleaseData], album_title: str) -> list[dict]:
+    """Every release against the files, the best fit first, as `release_option`s (no cap)."""
+    ranked = rank_releases(releases, _facts_of(files), album_title)
+    return [release_option(c.release, c.pairs, files) for c in ranked]
 
 
 def pairs_from_mapping(

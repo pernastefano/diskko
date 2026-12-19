@@ -773,3 +773,226 @@ def test_the_polled_report_renders_on_its_own_in_every_state(admin_client, db, o
         row.mode, row.status = mode, status
         db.commit()
         assert admin_client.get(url).status_code == 200, (mode, status)
+
+
+# ------------------------------------------------------ the modal and the values typed by hand
+
+
+async def test_a_preview_lists_every_field_as_same_added_or_updated(env):
+    settings, factory, music = env
+    album_id, _ = seed_album(factory, music)
+    with respx.mock(assert_all_called=False) as mock:
+        mock_mb(mock)
+        await run(settings, factory, album_id)
+    _, _, report = report_of(factory, album_id)
+    first = next(f for f in report["files"] if f["name"].startswith("01"))
+    kinds = {row["field"]: row["kind"] for row in first["fields"]}
+    assert [row["field"] for row in first["fields"]] == list(retag.FIELDS)
+    assert kinds["title"] == "same" and kinds["artist"] == "updated"
+    assert kinds["date"] == "added" and kinds["mb_release"] == "added"
+    assert not any(row["edited"] for row in first["fields"])
+    assert report["album"]["album"] == {"base": "Album Title", "new": "Album Title"}
+
+
+async def test_values_typed_by_hand_replace_the_release_ones_in_the_preview(env):
+    settings, factory, music = env
+    album_id, _ = seed_album(factory, music)
+    overrides = {
+        "album": {"album": "My Own Title", "date": "1999", "compilation": "1"},
+        "files": {"01 - Opening.flac": {"title": "Overture", "track": "7"}},
+    }
+    with respx.mock(assert_all_called=False) as mock:
+        mock_mb(mock)
+        await run(settings, factory, album_id, overrides=overrides)
+    mode, _, report = report_of(factory, album_id)
+    assert mode == "preview"
+    assert report["album"]["album"] == {"base": "Album Title", "new": "My Own Title"}
+    first = next(f for f in report["files"] if f["name"].startswith("01"))
+    rows = {row["field"]: row for row in first["fields"]}
+    assert rows["album"]["new"] == "My Own Title" and rows["album"]["edited"]
+    assert rows["title"]["new"] == "Overture" and rows["title"]["base"] == "Opening"
+    assert rows["track"]["new"] == "7" and rows["date"]["new"] == "1999"
+    assert rows["compilation"]["new"] == "1"
+    second = next(f for f in report["files"] if f["name"].startswith("02"))
+    assert {r["field"]: r for r in second["fields"]}["title"]["edited"] is False
+
+
+async def test_the_values_typed_by_hand_are_what_the_run_writes(env):
+    settings, factory, music = env
+    album_id, _ = seed_album(factory, music)
+    overrides = {
+        "album": {"album": "My Own Title", "releasetype": "album, live"},
+        "files": {"01 - Opening.flac": {"title": "Overture"}},
+    }
+    with respx.mock(assert_all_called=False) as mock:
+        mock_mb(mock)
+        _, job = await run(settings, factory, album_id, apply=True, overrides=overrides)
+    assert job.status == "succeeded", job.error
+    folder = music / "The Band/Album Title (2000)"
+    first = FLAC(folder / "01 - Opening.flac")
+    assert first["title"] == ["Overture"] and first["album"] == ["My Own Title"]
+    assert first["releasetype"] == ["album", "live"]
+    second = FLAC(folder / "02 - Middle.flac") if (folder / "02 - Middle.flac").exists() else None
+    if second is not None:
+        assert second["album"] == ["My Own Title"] and second["title"] == [TITLES[1]]
+    assert first["musicbrainz_albumid"] == [RELEASE_MBID]  # the ids still come from the release
+
+
+async def test_an_invalid_value_is_ignored_and_said(env):
+    settings, factory, music = env
+    album_id, _ = seed_album(factory, music)
+    overrides = {
+        "album": {"album": "", "date": "last year"},
+        "files": {"01 - Opening.flac": {"track": "abc"}},
+    }
+    with respx.mock(assert_all_called=False) as mock:
+        mock_mb(mock)
+        await run(settings, factory, album_id, overrides=overrides)
+    _, _, report = report_of(factory, album_id)
+    assert report["album"]["album"]["new"] == "Album Title"
+    first = next(f for f in report["files"] if f["name"].startswith("01"))
+    assert {r["field"]: r for r in first["fields"]}["track"]["new"] == "1"
+    assert {"override_ignored:album", "override_ignored:date", "override_ignored:track"} <= set(
+        report["notes"]
+    )
+
+
+def test_set_field_checks_what_it_is_given():
+    tags = TrackTags("T", "A", "AA", "Al", 1)
+    assert retag.set_field(tags, "track", "5") and tags.track == 5
+    assert not retag.set_field(tags, "track", "0") and tags.track == 5
+    assert retag.set_field(tags, "tracktotal", "") and tags.track_total is None
+    assert retag.set_field(tags, "date", "2001-02") and tags.date == "2001-02"
+    assert not retag.set_field(tags, "date", "2001/02")
+    assert retag.set_field(tags, "releasetype", "Album, Live") and tags.release_types == [
+        "album",
+        "live",
+    ]
+    assert not retag.set_field(tags, "mb_release", "x")  # the ids are never typed
+    assert not retag.set_field(tags, "title", "  ") and tags.title == "T"
+
+
+def test_the_modal_opens_with_the_panel_and_starts_a_preview_by_itself(admin_client, db, owned):
+    group, album = owned
+    html = admin_client.get(f"/album/{group.id}/retag/modal").text
+    assert "data-retag-modal-title" in html and "data-retag-autostart" in html
+    assert "data-retag-modal" in html and "modal=1" not in html
+    page = admin_client.get(f"/album/{group.id}").text
+    assert "retag-modal-body" in page and f'hx-get="/album/{group.id}/retag/modal"' in page
+    db.add(
+        RetagReport(
+            album_id=album.id, mode="preview", status="ready", options_json="{}",
+            report_json=json.dumps({"summary": {}, "files": []}),
+        )
+    )  # fmt: skip
+    db.commit()
+    assert "data-retag-autostart" not in admin_client.get(f"/album/{group.id}/retag/modal").text
+
+
+def test_the_modal_of_an_album_that_cannot_be_updated_says_why(admin_client, db, owned):
+    group, album = owned
+    album.match_status = "tentative"
+    db.commit()
+    html = admin_client.get(f"/album/{group.id}/retag/modal").text
+    assert "data-retag-problem" in html and "data-retag-autostart" not in html
+    assert "retag-modal-body" not in admin_client.get(f"/album/{group.id}").text
+
+
+def test_a_preview_from_the_modal_answers_with_the_panel(admin_client, db, owned):
+    group, _ = owned
+    r = post(
+        admin_client,
+        f"/album/{group.id}/retag/preview",
+        {"modal": "1"},
+        page=f"/album/{group.id}",
+        headers={"HX-Request": "true"},
+    )
+    assert r.status_code == 200 and 'id="retag-report"' in r.text
+    assert 'data-retag-state="running"' in r.text and "?modal=1" in r.text
+    assert db.scalars(select(Job).where(Job.type == "retag_album")).one() is not None
+
+
+def seed_ready_preview(db, album, release=RELEASE_MBID, options=None):
+    fields = [
+        {"field": f, "old": "", "new": v, "base": v, "kind": "added", "edited": False,
+         "editable": True}
+        for f, v in (("title", "Opening"), ("artist", "The Band"), ("track", "1"), ("disc", "1"))
+    ]  # fmt: skip
+    report = {
+        "release": {"mbid": release, "title": "Album Title", "date": "", "country": "",
+                    "status": "", "tracks": 3, "paired": 3},
+        "candidates": [], "missing": [], "extra": [], "cover": {}, "folder": None, "notes": [],
+        "album": {
+            "album": {"base": "Album Title", "new": "Album Title"},
+            "albumartist": {"base": "The Band", "new": "The Band"},
+            "date": {"base": "2000", "new": "2000"},
+            "releasetype": {"base": "album", "new": "album"},
+            "compilation": {"base": "", "new": ""},
+        },
+        "files": [{"name": "01 - Opening.flac", "state": "change", "track": None,
+                   "changes": [], "fields": fields, "cover": False, "rename": None,
+                   "error": None}],
+        "summary": {"files": 1, "to_change": 1, "same": 0, "unmatched": 0, "cover_to_embed": 0},
+    }  # fmt: skip
+    db.add(
+        RetagReport(
+            album_id=album.id, mode="preview", status="ready",
+            options_json=json.dumps(options or {"release_mbid": ""}),
+            report_json=json.dumps(report),
+        )
+    )  # fmt: skip
+    db.commit()
+
+
+def test_only_the_fields_that_differ_from_the_release_are_sent_to_the_job(admin_client, db, owned):
+    group, album = owned
+    seed_ready_preview(db, album)
+    html = admin_client.get(f"/album/{group.id}/retag").text
+    assert 'name="file_0_title"' in html and 'name="album_album"' in html
+    assert 'name="file_0_mb_release"' not in html  # the ids are not editable
+    post(
+        admin_client,
+        f"/album/{group.id}/retag/preview",
+        {
+            "release_mbid": "",
+            "album_album": "Mine",
+            "album_albumartist": "The Band",  # as the release says: not an override
+            "file_0_title": "Overture",
+            "file_0_artist": "The Band",
+            "file_0_track": "1",
+        },
+        page=f"/album/{group.id}/retag",
+    )
+    job = db.scalars(select(Job).where(Job.type == "retag_album")).one()
+    assert json.loads(job.payload_json)["overrides"] == {
+        "album": {"album": "Mine"},
+        "files": {"01 - Opening.flac": {"title": "Overture"}},
+    }
+
+
+def test_another_release_drops_the_values_typed_for_the_old_one(admin_client, db, owned):
+    group, album = owned
+    seed_ready_preview(db, album)
+    post(
+        admin_client,
+        f"/album/{group.id}/retag/preview",
+        {"release_mbid": "11111111-2222-3333-4444-555555555555", "album_album": "Mine"},
+        page=f"/album/{group.id}/retag",
+    )
+    job = db.scalars(select(Job).where(Job.type == "retag_album")).one()
+    assert "overrides" not in json.loads(job.payload_json)
+
+
+def test_applying_writes_what_the_preview_showed_including_the_typed_values(
+    admin_client, db, owned
+):
+    group, album = owned
+    options = {"release_mbid": "", "overrides": {"album": {"album": "Mine"}}}
+    seed_ready_preview(db, album, options=options)
+    post(admin_client, f"/album/{group.id}/retag/apply", {}, page=f"/album/{group.id}/retag")
+    payload = json.loads(
+        db.scalars(select(Job).where(Job.type == "retag_album")).one().payload_json
+    )
+    assert payload["apply"] is True and payload["overrides"] == {"album": {"album": "Mine"}}
+    html = admin_client.get(f"/album/{group.id}/retag").text
+    assert 'data-retag-state="running"' in html

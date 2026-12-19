@@ -19,6 +19,7 @@ IDENTICAL_IN_BOTH_THEMES = {
     "bg-red-600",  # the count on the notification bell
     "bg-slate-900",
     "bg-black/50",  # the dark scrim behind a dialog
+    "backdrop:bg-black/50",  # the same, on a native <dialog>
     "text-slate-100",
     "text-slate-300",
     "text-slate-400",

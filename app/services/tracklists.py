@@ -7,7 +7,7 @@ from datetime import timedelta
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from app.integrations.musicbrainz_client import ReleaseData
+from app.integrations.musicbrainz_client import ReleaseData, TrackData
 from app.models import ReleaseGroup, ReleaseTrack, TracklistFetch, utcnow
 
 REFRESH = timedelta(days=30)
@@ -38,6 +38,46 @@ def pick_release(
             if r.mbid == fetch.release_mbid and r.tracks:
                 return r
     return choose_release(releases)
+
+
+def with_known_release(
+    db: Session, release_group_id: int, releases: list[ReleaseData]
+) -> list[ReleaseData]:
+    """The releases plus, if missing, the release the album's own track list comes from.
+
+    The track list the album page shows is the release a person looks at when asking for the
+    album: files that fit it must be able to choose it, even when the list read from MusicBrainz
+    for matching (older, cut, cached) lacks it. Nothing is asked of the network."""
+    fetch = db.get(TracklistFetch, release_group_id)
+    if fetch is None or not fetch.release_mbid:
+        return releases
+    if any(r.mbid == fetch.release_mbid for r in releases):
+        return releases
+    rows = load_tracks(db, release_group_id)
+    group = db.get(ReleaseGroup, release_group_id)
+    if not rows or group is None:
+        return releases
+    known = ReleaseData(
+        mbid=fetch.release_mbid,
+        title=group.title,
+        date=None,
+        country=None,
+        status=None,
+        tracks=[
+            TrackData(
+                disc=t.disc,
+                position=t.position,
+                number=t.number,
+                title=t.title,
+                length_ms=t.length_ms,
+                recording_mbid=t.recording_mbid,
+                credits=[],
+            )
+            for t in rows
+        ],
+        credits=[],
+    )
+    return [*releases, known]
 
 
 def store_tracklist(

@@ -499,6 +499,16 @@ def purge_jobs(
     return result.rowcount
 
 
+def cancel_queued(db: Session, *, job_type: str | None = None) -> int:
+    """Cancel every job that is still waiting in the queue (also the ones waiting for a retry).
+    Running jobs are not touched. Returns how many were cancelled."""
+    stmt = select(Job.id).where(Job.status == STATUS_QUEUED)
+    if job_type:
+        stmt = stmt.where(Job.type == job_type)
+    ids = db.scalars(stmt).all()
+    return sum(1 for job_id in ids if request_cancel(db, job_id))
+
+
 def compact_database(session_factory) -> None:
     """Give the space of deleted rows back to the disk (SQLite keeps it otherwise)."""
     engine_ = session_factory.kw["bind"]

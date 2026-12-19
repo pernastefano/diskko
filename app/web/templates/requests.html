@@ -30,8 +30,13 @@
   {% if not rows %}
     <p class="rounded-lg border border-slate-200 bg-white px-4 py-6 text-center text-slate-500" data-empty>{{ t('requests.empty') }}</p>
   {% else %}
-  <div class="overflow-x-auto rounded-lg border border-slate-200 bg-white shadow-sm">
-    <table class="min-w-full divide-y divide-slate-200 text-sm">
+  <div class="rounded-lg border border-slate-200 bg-white shadow-sm">
+    <table class="w-full table-fixed divide-y divide-slate-200 text-sm">
+      <colgroup>
+        <col>{# the album takes what is left; the other columns have the width their content needs #}
+        {% if all_users %}<col class="w-28">{% endif %}
+        <col class="w-44"><col class="w-36"><col class="w-40"><col class="w-52">
+      </colgroup>
       <thead class="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
         <tr>
           <th class="px-3 py-2">{{ t('requests.col.album') }}</th>
@@ -45,17 +50,19 @@
       <tbody class="divide-y divide-slate-100">
         {% for row in rows %}{% set r = row.r %}
           <tr data-request="{{ r.id }}">
-            <td class="px-3 py-2">
-              <a href="/requests/{{ r.id }}" class="font-medium text-indigo-700 hover:underline">{{ row.group.title }}</a>{% if r.upgrade_from %} <span class="ml-1 rounded bg-indigo-100 px-1.5 py-0.5 text-xs font-medium text-indigo-800" data-upgrade>{{ t('requests.upgrade_tag') }}</span>{% endif %}
-              <div class="text-xs text-slate-500"><a href="/artist/{{ row.artist.id }}" class="hover:underline">{{ row.artist.name }}</a>{% if row.group.year %} · {{ row.group.year }}{% endif %}</div>
+            <td class="overflow-hidden px-3 py-2">
+              <div class="flex min-w-0 items-center gap-1">
+                <a href="/requests/{{ r.id }}" class="min-w-0 truncate font-medium text-indigo-700 hover:underline" title="{{ row.group.title }}" data-album-title>{{ row.group.title }}</a>{% if r.upgrade_from %}<span class="shrink-0 rounded bg-indigo-100 px-1.5 py-0.5 text-xs font-medium text-indigo-800" data-upgrade>{{ t('requests.upgrade_tag') }}</span>{% endif %}
+              </div>
+              <div class="truncate text-xs text-slate-500"><a href="/artist/{{ row.artist.id }}" class="hover:underline">{{ row.artist.name }}</a>{% if row.group.year %} · {{ row.group.year }}{% endif %}</div>
             </td>
-            {% if all_users %}<td class="px-3 py-2 text-slate-600">{{ row.owner }}</td>{% endif %}
+            {% if all_users %}<td class="truncate px-3 py-2 text-slate-600" title="{{ row.owner }}">{{ row.owner }}</td>{% endif %}
             <td class="px-3 py-2">
               {% include "_request_badge.html" %}
               {% if r.status == 'downloading' %}
                 <div class="mt-1 h-1.5 w-32 overflow-hidden rounded bg-slate-200"><div class="h-full bg-indigo-600" style="width: {{ r.progress|round|int }}%"></div></div>
               {% endif %}
-              {% if r.error %}<div class="mt-1 max-w-xs text-xs text-red-700">{{ r.error }}</div>{% endif %}
+              {% if r.error %}<div class="mt-1 break-words text-xs text-red-700">{{ r.error }}</div>{% endif %}
             </td>
             <td class="px-3 py-2 text-slate-600">{{ quality_profiles.name(r.quality_key) }}</td>
             <td class="px-3 py-2 text-slate-500">{{ r.created_at|fmt_dt }}</td>

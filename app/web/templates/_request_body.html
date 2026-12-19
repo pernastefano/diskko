@@ -16,10 +16,18 @@
   {% endif %}
 
   {% if r.status in ('queued', 'searching', 'candidate_found', 'awaiting_choice', 'downloading', 'downloaded', 'postprocessing', 'importing') %}
-    <form method="post" action="/requests/{{ r.id }}/cancel" class="mb-4">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      <button class="rounded-md border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-100" data-cancel>{{ t('requests.cancel') }}</button>
-    </form>
+    <div class="mb-4 flex flex-wrap items-center gap-3">
+      {% if r.status in ('candidate_found', 'downloading') %}
+        <form method="post" action="/requests/{{ r.id }}/stop" onsubmit="return confirm('{{ t('requests.stop_confirm')|e }}')">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <button class="rounded-md border border-indigo-300 px-3 py-1.5 text-sm font-medium text-indigo-700 hover:bg-indigo-50" data-stop-download>{{ t('requests.stop') }}</button>
+        </form>
+      {% endif %}
+      <form method="post" action="/requests/{{ r.id }}/cancel">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button class="rounded-md border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-100" data-cancel>{{ t('requests.cancel') }}</button>
+      </form>
+    </div>
   {% endif %}
 
   {% if can_delete %}
@@ -30,7 +38,7 @@
   {% endif %}
 
   {% if r.status == 'no_results' %}<p class="mb-3 max-w-3xl rounded border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800" data-no-results-hint>{{ t('requests.no_results_hint') }}</p>{% endif %}
-  {% if can_retry %}
+  {% if can_retry and r.status != 'no_results' %}
     <form method="post" action="/requests/{{ r.id }}/retry" class="mb-6 flex flex-wrap items-end gap-3 rounded-lg border border-slate-200 bg-white p-4 shadow-sm" data-retry>
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <div class="min-w-0 flex-1">
@@ -46,34 +54,18 @@
     <section class="mb-6" data-release-choice>
       <h2 class="mb-1 text-lg font-semibold">{{ t('requests.release.title') }}</h2>
       <p class="mb-3 max-w-3xl text-sm text-slate-600">{{ t('requests.release.intro') }}</p>
-      <div class="mb-3 flex flex-wrap items-center gap-3">
+      {% if downloaded %}{% include "_request_match.html" %}{% endif %}
+      <div class="mb-4 flex flex-wrap items-center gap-3">
+        <form method="post" action="/requests/{{ r.id }}/release">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="choice" value="{{ downloaded.release.mbid }}">
+          <button class="rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700" data-use-release>{{ t('requests.release.use') }}</button>
+        </form>
         <a href="/requests/{{ r.id }}/reconcile" class="inline-flex rounded-md border border-indigo-300 px-3 py-1.5 text-sm font-medium text-indigo-700 hover:bg-indigo-50" data-reconcile-link>{{ t('requests.reconcile') }}</a>
         <form method="post" action="/requests/{{ r.id }}/release" onsubmit="return confirm('{{ t('requests.release.discard_confirm')|e }}')">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="choice" value="discard">
           <button class="rounded-md border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-100" data-release-discard>{{ t('requests.release.discard') }}</button>
         </form>
       </div>
-      {% if downloaded %}{% include "_request_downloaded.html" %}{% endif %}
-      <ul class="mb-4 space-y-3">
-        {% for o in release_options %}
-          <li class="rounded-lg border border-slate-200 bg-white p-4 shadow-sm" data-release="{{ o.mbid }}">
-            <div class="flex flex-wrap items-start justify-between gap-3">
-              <div class="min-w-0">
-                <div class="font-medium">{{ o.title }}</div>
-                <div class="text-xs text-slate-500">{{ [o.date, o.country, t('requests.release.tracks', n=o.tracks)]|select|join(' · ') }}
-                  · <a class="hover:underline" rel="noopener noreferrer" target="_blank" href="https://musicbrainz.org/release/{{ o.mbid }}">MusicBrainz ↗</a></div>
-                <div class="mt-1 text-sm {{ 'text-green-700' if not o.unmatched else 'text-amber-800' }}">{{ t('requests.release.fit', paired=o.paired, files=o.paired + o.unmatched|length) }}</div>
-                {% if o.missing %}<div class="mt-1 text-xs text-slate-500">{{ t('requests.release.missing', list=o.missing[:6]|join(', ') ~ (' …' if o.missing|length > 6 else '')) }}</div>{% endif %}
-                {% if o.unmatched %}<div class="mt-1 text-xs text-slate-500">{{ t('requests.release.unmatched', list=o.unmatched[:6]|join(', ') ~ (' …' if o.unmatched|length > 6 else '')) }}</div>{% endif %}
-              </div>
-              <form method="post" action="/requests/{{ r.id }}/release">
-                <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="choice" value="{{ o.mbid }}">
-                <button class="rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700" data-use-release>{{ t('requests.release.use') }}</button>
-              </form>
-            </div>
-          </li>
-        {% endfor %}
-      </ul>
       <div class="flex flex-wrap gap-3">
         <form method="post" action="/requests/{{ r.id }}/release">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="choice" value="none">
@@ -93,7 +85,7 @@
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <div class="min-w-0 flex-1">
         <label for="net-query" class="block text-xs text-slate-500">{{ t('requests.net_search') }}</label>
-        <input id="net-query" name="query" required maxlength="255" value="{{ r.query_used.split(' | ')[-1] if r.query_used else '' }}" autocomplete="off"
+        <input id="net-query" name="query" required maxlength="255" value="{{ (artist.name ~ ' ' ~ group.title) if r.status == 'no_results' else (r.query_used.split(' | ')[-1] if r.query_used else '') }}" autocomplete="off"
                class="mt-1 block w-full rounded-md border border-slate-300 px-3 py-1.5 text-sm">
         <p class="mt-1 text-xs text-slate-500">{{ t('requests.net_search_hint') }}</p>
       </div>
@@ -112,8 +104,8 @@
           <div class="flex flex-wrap items-center gap-x-5 gap-y-2 px-3 py-2.5 {{ 'bg-blue-50' if loop.index0 == r.candidate_index else '' }}" data-candidate="{{ loop.index0 }}">
             <span class="w-5 shrink-0 text-sm text-slate-400">{{ loop.index }}</span>
             <div class="min-w-0 flex-1 basis-56">
-              <div class="truncate font-medium" title="{{ c.username }}">{{ c.username }}</div>
-              <div class="truncate text-xs text-slate-500" title="{{ c.directory }}">{{ c.directory.split('\\')[-1] }}</div>
+              <div class="truncate font-medium" title="{{ c.directory }}">{{ c.directory.split('\\')[-1] }}</div>
+              <div class="truncate text-[11px] text-slate-500" title="{{ c.username }}">{{ c.username }}</div>
             </div>
             <div class="text-sm">
               <div>{{ quality_profiles.name(c.quality) }}<span class="text-xs text-slate-500"> · {{ c.extensions|join(', ') }}</span></div>

@@ -282,7 +282,9 @@ def test_a_failed_request_is_searched_again_with_another_text(admin_client, db, 
     svc.set_status(db, old.id, "no_results")
     db.commit()
     text = admin_client.get(f"/requests/{old.id}").text
-    assert "data-retry" in text and 'name="query"' in text
+    # one field only, to search by hand: the album's own name is already in it
+    assert text.count('name="query"') == 1 and "data-network-search" in text
+    assert "data-retry" not in text and 'value="Aretha Franklin Lady Soul"' in text
     r = post(
         admin_client,
         f"/requests/{old.id}/retry",
@@ -457,6 +459,45 @@ def test_each_folder_is_shown_against_the_tracks_the_album_should_have(admin_cli
     assert "no file in this folder" in text and "Track 11" in text  # what the folder lacks
 
 
+def test_the_files_of_a_folder_show_the_expected_track_name_and_length(admin_client, db, album_ids):
+    request_it(admin_client, album_ids, headers=HX)
+    [req] = requests_in(db)
+    with_candidates(db, req, count=1)
+    svc.awaiting_choice(db, req.id)
+    known_tracks(db, album_ids[1])
+    text = admin_client.get(f"/requests/{req.id}").text
+    table = text.split("data-expected-files", 1)[1].split("</table>", 1)[0]
+    head = table.split("<tbody", 1)[0]
+    for column in ("File", "Length", "#", "Track of the release", "Expected"):
+        assert column in head, column
+    assert table.count("data-expected-track") == 11  # one row per track of the release
+    assert "Track 1" in table and "3:20" in table  # the name and length the release expects
+    assert "FLAC" in table  # the format and size sit under the file name
+    assert "sm:hidden" in text and "data-expected-cards" in text  # a card list for the phone
+
+
+def test_a_candidate_shows_the_folder_first_and_the_user_small_below(admin_client, db, album_ids):
+    request_it(admin_client, album_ids, headers=HX)
+    [req] = requests_in(db)
+    with_candidates(db, req, count=1)
+    svc.awaiting_choice(db, req.id)
+    db.commit()
+    row = admin_client.get(f"/requests/{req.id}").text.split('data-candidate="0"', 1)[1]
+    row = row.split("data-candidate-files", 1)[0]
+    folder = row.index("truncate font-medium")
+    assert row.index("user0") > folder  # the folder name comes first, the user below it
+    assert 'truncate text-[11px] text-slate-500" title="user0"' in row
+
+
+def test_the_requests_table_has_fixed_columns_and_only_the_album_is_cut(
+    admin_client, db, album_ids
+):
+    request_it(admin_client, album_ids, headers=HX)
+    html = admin_client.get("/requests").text
+    assert "table-fixed" in html and "<colgroup>" in html and "overflow-x-auto" not in html
+    assert "truncate" in html.split("data-album-title", 1)[1][:200]
+
+
 def test_without_known_tracks_the_folders_are_listed_as_before(admin_client, db, album_ids):
     request_it(admin_client, album_ids, headers=HX)
     [req] = requests_in(db)
@@ -474,7 +515,7 @@ def test_a_new_search_is_by_hand_only(admin_client, db, album_ids):
     svc.set_status(db, old.id, "no_results")
     db.commit()
     page = admin_client.get(f"/requests/{old.id}").text
-    assert "data-retry" in page and 'name="mode"' not in page  # no choice of mode any more
+    assert 'name="mode"' not in page and page.count('name="query"') == 1  # no choice of mode
     post(
         admin_client,
         f"/requests/{old.id}/retry",
@@ -511,3 +552,165 @@ def test_a_search_by_hand_reads_the_tracks_of_the_album_when_they_are_not_known(
     )
     [job] = jobs(db, "fetch_tracklist")
     assert json.loads(job.payload_json) == {"release_group_id": album_ids[1]}
+
+
+def test_a_failed_request_keeps_its_retry_field(admin_client, db, album_ids):
+    request_it(admin_client, album_ids, headers=HX)
+    [req] = requests_in(db)
+    svc.set_status(db, req.id, "failed", error="x")
+    db.commit()
+    page = admin_client.get(f"/requests/{req.id}").text
+    assert "data-retry" in page and page.count('name="query"') == 1
+
+
+# ------------------------------------------------------- stop a download and choose another
+
+
+def downloading(db, album_ids, admin_client):
+    """A request that downloads the first of three candidates (its files all on their way)."""
+    request_it(admin_client, album_ids, headers=HX)
+    [req] = requests_in(db)
+    found = with_candidates(db, req)
+    svc.choose_candidate(db, req, 0)
+    svc.create_files(db, req, found[0])
+    svc.downloading(db, req.id)
+    for i, f in enumerate(
+        db.scalars(select(DownloadFile).where(DownloadFile.request_id == req.id))
+    ):
+        f.transfer_id, f.state = f"t{i}", "InProgress"
+    from app.jobs import engine
+
+    engine.enqueue(
+        db, "download_monitor", {"request_id": req.id}, dedupe_key=svc.monitor_dedupe_key(req.id)
+    )
+    db.commit()
+    return req.id
+
+
+def test_a_download_can_be_stopped_to_choose_another_candidate(admin_client, db, album_ids):
+    rid = downloading(db, album_ids, admin_client)
+    page = admin_client.get(f"/requests/{rid}").text
+    assert "data-stop-download" in page and "data-cancel" in page
+    before = svc.candidates_of(db.get(DownloadRequest, rid))
+    r = post(admin_client, f"/requests/{rid}/stop", page=f"/requests/{rid}")
+    assert r.status_code == 303 and r.headers["location"] == f"/requests/{rid}"
+    db.expire_all()
+    req = db.get(DownloadRequest, rid)
+    # back to the choice, without the folder that got stuck, and no file of it is kept
+    assert req.status == "awaiting_choice" and req.candidate_index == -1 and req.progress == 0
+    assert [c.username for c in svc.candidates_of(req)] == [c.username for c in before[1:]]
+    assert db.scalar(select(func.count()).select_from(DownloadFile)) == 0
+    assert req.dest_dir and req.dest_dir != f"diskko/{rid}"  # the next one gets a clean folder
+    # the transfers are taken out of SLSKD by a job, not by the page; the monitor is stopped
+    [job] = jobs(db, "stop_download")
+    payload = json.loads(job.payload_json)
+    assert payload["request_id"] == rid and payload["dest_dir"] == f"diskko/{rid}"
+    assert sorted(payload["transfers"]) == sorted(
+        [before[0].username, f"t{i}"] for i in range(len(before[0].files))
+    )
+    [monitor] = jobs(db, "download_monitor")
+    assert monitor.status == "cancelled" or monitor.cancel_requested
+    # the others are there to choose from, and so is the search by hand
+    page = admin_client.get(f"/requests/{rid}").text
+    assert 'data-candidate="0"' in page and "data-stop-download" not in page
+    assert "data-network-search" in page
+
+
+def test_only_a_download_that_runs_can_be_stopped(admin_client, db, album_ids):
+    request_it(admin_client, album_ids, headers=HX)
+    [req] = requests_in(db)
+    r = post(admin_client, f"/requests/{req.id}/stop", page=f"/requests/{req.id}")
+    assert r.headers["location"].endswith("error=request_not_downloading")
+    assert jobs(db, "stop_download") == []
+    assert "data-stop-download" not in admin_client.get(f"/requests/{req.id}").text
+
+
+def test_another_users_download_cannot_be_stopped(admin_client, user_client, db, album_ids):
+    rid = downloading(db, album_ids, admin_client)
+    assert post(user_client, f"/requests/{rid}/stop", page="/dashboard").status_code == 404
+    assert db.get(DownloadRequest, rid).status == "downloading"
+
+
+async def test_the_stop_job_takes_the_transfers_out_and_sets_the_files_aside(
+    settings, session_factory, tmp_path
+):
+    import asyncio
+
+    from app.jobs.worker import JobWorker
+    from tests.test_jobs_worker import enqueue, fetch
+
+    downloads = tmp_path / "downloads"
+    folder = downloads / "diskko" / "7"
+    folder.mkdir(parents=True)
+    (folder / "01 - half.flac").write_bytes(b"x" * 10)
+    cfg = settings.model_copy(
+        update={"downloads_dir": str(downloads), "quarantine_dir": "", "job_poll_interval": 0.02}
+    )
+    worker = JobWorker(cfg, session_factory)
+    await worker.start()
+    payload = {"request_id": 7, "transfers": [["alice", "t0"]], "dest_dir": "diskko/7"}
+    job_id = enqueue(session_factory, "stop_download", payload)
+    worker.notify()
+    try:
+        with respx.mock(assert_all_called=False) as mock:
+            gone = mock.delete(url__regex=r".*/transfers/downloads/alice/t0.*").respond(204)
+            for _ in range(500):
+                job = await asyncio.to_thread(fetch, session_factory, job_id)
+                if job.status in ("succeeded", "failed"):
+                    break
+                await asyncio.sleep(0.02)
+    finally:
+        await worker.stop()
+    assert job.status == "succeeded", job.error
+    assert gone.called
+    assert not folder.exists()  # set aside, not left where the next download looks
+    kept = downloads / "diskko" / "quarantine" / "7"
+    assert (kept / "01 - half.flac").exists() and "stopped" in (kept / "REASON.txt").read_text()
+
+
+# ------------------------------------------------------- one line for each album
+
+
+def test_a_retried_album_shows_once_with_its_latest_state(admin_client, db, album_ids):
+    request_it(admin_client, album_ids, headers=HX)
+    [old] = requests_in(db)
+    svc.set_status(db, old.id, "no_results")
+    db.commit()
+    post(admin_client, f"/requests/{old.id}/retry", {"query": "lady soul"}, page="/requests")
+    new = requests_in(db)[-1]
+    assert new.id != old.id
+    for path in ("/requests", "/m/requests"):
+        page = admin_client.get(path).text
+        assert f'data-request="{new.id}"' in page or f'href="/m/requests/{new.id}"' in page
+        assert f'data-request="{old.id}"' not in page
+        assert f'href="/m/requests/{old.id}"' not in page
+    # the filters apply to what is shown: the old failure is not a failure any more
+    assert f'data-request="{old.id}"' not in admin_client.get("/requests?status=failed").text
+    assert f'data-request="{new.id}"' in admin_client.get("/requests?status=active").text
+    assert admin_client.get(f"/requests/{old.id}").status_code == 200  # still reachable
+
+
+def test_a_completed_album_hides_its_earlier_failure(admin_client, db, album_ids):
+    request_it(admin_client, album_ids, headers=HX)
+    [old] = requests_in(db)
+    svc.set_status(db, old.id, "failed", error="x")
+    db.commit()
+    post(admin_client, f"/requests/{old.id}/retry", {}, page="/requests")
+    new = requests_in(db)[-1]
+    svc.set_status(db, new.id, "completed")
+    db.commit()
+    page = admin_client.get("/requests").text
+    assert page.count("data-request=") == 1 and f'data-request="{new.id}"' in page
+    assert f'data-request="{new.id}"' in admin_client.get("/requests?status=finished").text
+
+
+def test_two_people_asking_for_the_same_album_each_keep_their_line(
+    admin_client, user_client, db, album_ids
+):
+    request_it(admin_client, album_ids, headers=HX)
+    [first] = requests_in(db)
+    svc.set_status(db, first.id, "failed", error="x")
+    db.commit()
+    request_it(user_client, album_ids, headers=HX)
+    page = admin_client.get("/requests").text
+    assert page.count("data-request=") == 2  # an administrator sees both, they are not one's retry

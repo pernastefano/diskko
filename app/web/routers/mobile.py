@@ -309,7 +309,7 @@ def search_open(
 
 def _request_list(db: DB, auth: UserAuth, status: str, page_no: int) -> dict:
     status = status if status in REQUEST_FILTERS else "all"
-    stmt = select(DownloadRequest)
+    stmt = requests_web.svc.only_latest(select(DownloadRequest))
     if not auth.user.is_admin:
         stmt = stmt.where(DownloadRequest.user_id == auth.user.id)
     wanted = requests_web.FILTERS[status]
@@ -382,6 +382,11 @@ def request_release(
 @router.post("/requests/{request_id}/cancel")
 def request_cancel(request: Request, db: DB, auth: UserAuth, request_id: int):
     return to_mobile(requests_web.request_cancel(request, db, auth, request_id, ""))
+
+
+@router.post("/requests/{request_id}/stop")
+def request_stop(request: Request, db: DB, auth: UserAuth, request_id: int):
+    return to_mobile(requests_web.request_stop_download(request, db, auth, request_id, ""))
 
 
 @router.post("/requests/{request_id}/retry")

@@ -12,6 +12,7 @@ from app.jobs.registry import job_handler
 from app.models import REQ_AWAITING_CHOICE, DownloadRequest, ReleaseGroup
 from app.services import downloads as downloads_svc
 from app.services.importer.reconcile import build_state
+from app.services.tracklists import with_known_release
 
 
 def reconcile_dedupe_key(request_id: int) -> str:
@@ -48,10 +49,12 @@ async def reconcile_options(ctx: JobContext) -> None:
         releases = await load_releases(ctx, group, force=bool(ctx.payload.get("force")))
     except MusicBrainzError:
         raise  # the engine tries again later
+    releases = await ctx.run_db(lambda db: with_known_release(db, group["id"], releases))
     if not releases:
         await ctx.run_db(lambda db: _fail(db, request_id, group))
         raise PermanentJobError("MusicBrainz lists no release for this album")
-    state = build_state(group, files, releases, group["title"])
+    prefer = str(ctx.payload.get("prefer") or "") or None
+    state = build_state(group, files, releases, group["title"], prefer)
 
     def save(db):
         downloads_svc.store_release_options(db, request_id, state)

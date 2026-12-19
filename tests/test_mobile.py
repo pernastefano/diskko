@@ -139,13 +139,25 @@ def test_the_artists_list_filters_as_you_type(user_client, world, db):
     assert "No artist" in user_client.get("/m/artists/items?q=qqqq", headers=HX).text
 
 
-def test_a_long_list_loads_more_on_demand(user_client, db):
+def test_a_long_list_scrolls_on_and_has_no_button(user_client, db):
     for i in range(50):
         make_artist(db, f"Artist {i:02d}")
     first = user_client.get("/m/artists").text
     assert first.count("data-artist=") == 48 and 'hx-get="/m/artists/items?page_no=2"' in first
+    assert 'hx-trigger="revealed"' in first and "<button" not in first.split('id="m-items"')[1]
     more = user_client.get("/m/artists/items?page_no=2", headers=HX).text
     assert more.count("data-artist=") == 2 and "data-more" not in more
+
+
+def test_the_albums_list_scrolls_on_by_itself_too(user_client, db):
+    artist = make_artist(db, "Many Albums")
+    for i in range(50):
+        make_album(db, artist, f"Album {i:02d}")
+    first = user_client.get("/m/albums").text
+    assert first.count("data-album=") == 48 and 'hx-trigger="revealed"' in first
+    assert "<button" not in first.split('id="m-items"')[1]  # no "show more" button
+    more = user_client.get("/m/albums/items?page_no=2", headers=HX).text
+    assert more.count("data-album=") == 2 and "data-more" not in more
 
 
 def test_the_albums_list_links_to_the_mobile_album(user_client, world):
@@ -332,7 +344,8 @@ def test_a_request_waiting_for_a_choice_shows_simple_candidates(user_client, wor
     # the card is short; the arrow opens the details (who shares it, where, every file)
     assert html.count("data-candidate-files") == 3 and html.count("data-candidate-detail=") == 3
     summary, detail = html.split('data-candidate-detail="0"', 1)
-    assert "user0" not in summary.split('data-candidate="0"', 1)[1]
+    head = summary.split('data-candidate="0"', 1)[1]
+    assert "user0" in head and head.index("Lady Soul") < head.index("user0")  # folder, then user
     assert "user0" in detail.split("</li>", 1)[0] and "Track 1" in detail
     assert "/admin/jobs" not in html and "data-file=" not in html
     r = post(
@@ -537,3 +550,20 @@ def test_the_phone_can_search_again_with_another_text(user_client, world, db):
     )
     assert r.status_code == 303 and r.headers["location"].startswith("/m/requests/")
     assert requests_in(db)[-1].query_override == "franklin"
+
+
+def test_a_stuck_download_can_be_stopped_from_the_phone(user_client, world, db):
+    req = mobile_request(user_client, world, db)
+    found = with_candidates(db, req)
+    svc.choose_candidate(db, req, 0)
+    svc.create_files(db, req, found[0])
+    svc.downloading(db, req.id)
+    db.commit()
+    html = user_client.get(f"/m/requests/{req.id}").text
+    assert "data-stop-download" in html and f'action="/m/requests/{req.id}/stop"' in html
+    r = post(user_client, f"/m/requests/{req.id}/stop", page=f"/m/requests/{req.id}")
+    assert r.status_code == 303 and r.headers["location"] == f"/m/requests/{req.id}"
+    db.expire_all()
+    assert db.get(DownloadRequest, req.id).status == "awaiting_choice"
+    assert html.count("data-stop-download") == 1
+    assert "data-stop-download" not in user_client.get(f"/m/requests/{req.id}").text

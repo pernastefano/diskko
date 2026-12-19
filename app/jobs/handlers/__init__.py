@@ -26,6 +26,7 @@ from app.jobs.handlers import (  # noqa: F401
     search_artists,
     search_release_groups,
     slskd_search,
+    stop_download,
     sync_artist,
     sync_pending,
 )

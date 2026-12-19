@@ -203,28 +203,25 @@ def peek_group_releases(db: Session, release_group_mbid: str) -> list[ReleaseDat
     """Every release of a release group as `browse_releases(everything=True)` left it in the
     cache, or None when it is not there (yet). Reading the cache is local; asking is the job."""
     now = utcnow()
-    for status in ("official", None):
-        found: list[ReleaseData] = []
-        offset = 0
-        for _ in range(MAX_RELEASE_PAGES):
-            key = cache_key(
-                "release",
-                {**_release_params(release_group_mbid, status, offset, 100), "fmt": "json"},
-            )
-            row = db.get(ApiCache, key)
-            if row is None or row.fetched_at + timedelta(seconds=row.ttl_seconds) <= now:
-                return None
-            if row.status == 404 or not row.response:
-                return None if offset == 0 and status is None else found
-            data = json.loads(row.response)
-            raw_releases = data.get("releases", [])
-            found += [r for raw in raw_releases if (r := _parse_release(raw))]
-            offset += len(raw_releases)
-            if not raw_releases or offset >= int(data.get("release-count") or 0):
-                break
-        if found:
-            return found
-    return []
+    found: list[ReleaseData] = []
+    offset = 0
+    for _ in range(MAX_RELEASE_PAGES):
+        key = cache_key(
+            "release",
+            {**_release_params(release_group_mbid, None, offset, 100), "fmt": "json"},
+        )
+        row = db.get(ApiCache, key)
+        if row is None or row.fetched_at + timedelta(seconds=row.ttl_seconds) <= now:
+            return None
+        if row.status == 404 or not row.response:
+            return None if offset == 0 else found
+        data = json.loads(row.response)
+        raw_releases = data.get("releases", [])
+        found += [r for raw in raw_releases if (r := _parse_release(raw))]
+        offset += len(raw_releases)
+        if not raw_releases or offset >= int(data.get("release-count") or 0):
+            break
+    return found
 
 
 class MusicBrainzClient:
@@ -376,7 +373,8 @@ class MusicBrainzClient:
     async def browse_releases(
         self, release_group_mbid: str, *, force: bool = False, everything: bool = False
     ) -> list[ReleaseData] | None:
-        """The releases of a release group with their tracks (official ones when there are any).
+        """The releases of a release group with their tracks (official ones when there are any;
+        with `everything`, all of them whatever their status).
 
         GET /release?release-group=<mbid>&inc=recordings: each release has media[], each medium
         tracks[] {position, number, title, length (ms), recording {id}}. None if MusicBrainz does
@@ -386,7 +384,10 @@ class MusicBrainzClient:
         right number of tracks, and an album with many editions has it past the first 25.
         """
         page_size = 100 if everything else 25
-        for status in ("official", None):
+        # a representative release is all a track list needs: the official ones, if any. Matching
+        # files with their release needs them all (a promo or an unlabeled edition may be the
+        # one with the right number of tracks): there is no status filter then.
+        for status in (None,) if everything else ("official", None):
             found: list[ReleaseData] = []
             offset = 0
             for _ in range(MAX_RELEASE_PAGES if everything else 1):
