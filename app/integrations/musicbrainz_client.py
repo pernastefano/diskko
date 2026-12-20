@@ -225,7 +225,7 @@ def peek_group_releases(db: Session, release_group_mbid: str) -> list[ReleaseDat
 
 
 class MusicBrainzClient:
-    BACKOFF_BASE = 2.0  # first retry delay in seconds; it doubles at every attempt
+    BACKOFF_BASE = 4.0  # first retry delay in seconds; it doubles at every attempt
 
     def __init__(
         self,
@@ -262,14 +262,27 @@ class MusicBrainzClient:
 
     # ------------------------------------------------------------------- cache
 
-    def _cache_get(self, key: str) -> tuple[int, str] | None:
+    def _cache_get(self, key: str, *, stale_ok: bool = False) -> tuple[int, str] | None:
+        """The cached answer; with `stale_ok` an expired one too (better than none when
+        MusicBrainz is not answering)."""
         with self._factory() as db:
             row = db.get(ApiCache, key)
             if row is None:
                 return None
-            if row.fetched_at + timedelta(seconds=row.ttl_seconds) <= self._now():
+            if not stale_ok and row.fetched_at + timedelta(seconds=row.ttl_seconds) <= self._now():
                 return None
             return row.status, row.response
+
+    async def _stale(self, key: str, force: bool) -> tuple[bool, dict[str, Any] | None]:
+        """(found, data) of an expired cache row. Not for `force`: a refresh the user asked for
+        must not quietly show old data."""
+        if force:
+            return False, None
+        cached = await asyncio.to_thread(self._cache_get, key, stale_ok=True)
+        if cached is None or (cached[0] != 404 and not cached[1]):
+            return False, None
+        status, body = cached
+        return True, None if status == 404 else json.loads(body)
 
     def _cache_put(self, key: str, status: int, body: str, ttl: timedelta) -> None:
         with self._factory() as db:
@@ -294,7 +307,23 @@ class MusicBrainzClient:
                 return None if status == 404 else json.loads(body)
 
         assert self._http is not None, "use the client as an async context manager"
-        breaker.check(self.settings, "musicbrainz")  # paused: the job waits (RetryLater)
+        try:
+            breaker.check(self.settings, "musicbrainz")  # paused: the job waits (RetryLater)
+        except breaker.ServiceBreakerOpen:
+            found, data = await self._stale(key, force)
+            if found:
+                return data
+            raise
+        try:
+            return await self._fetch(path, params, key)
+        except MusicBrainzError:
+            found, data = await self._stale(key, force)
+            if found:  # old data beats an error page while the service is struggling
+                return data
+            raise
+
+    async def _fetch(self, path: str, params: dict[str, Any], key: str) -> dict[str, Any] | None:
+        assert self._http is not None
         url = f"{self.settings.musicbrainz_url.rstrip('/')}/{path.lstrip('/')}"
         headers = {"User-Agent": self.settings.mb_user_agent, "Accept": "application/json"}
         ttl = timedelta(days=self.settings.mb_cache_ttl_days)
@@ -310,6 +339,7 @@ class MusicBrainzClient:
                 continue
             if resp.status_code < 500 and resp.status_code != 429:
                 breaker.record_success("musicbrainz")
+                self._limiter.ok()
             if resp.status_code == 200:
                 try:
                     data = resp.json()
@@ -324,6 +354,8 @@ class MusicBrainzClient:
                 raise MusicBrainzError("MusicBrainz rejected the request (HTTP 400)")
             last = f"HTTP {resp.status_code}"
             if resp.status_code in (429, 503) or resp.status_code >= 500:
+                if resp.status_code in (429, 503):
+                    self._limiter.throttled()  # from now on ask a little less often
                 await self._backoff(attempt, resp.headers.get("Retry-After"))
                 continue
             raise MusicBrainzError(f"Unexpected answer from MusicBrainz (HTTP {resp.status_code})")

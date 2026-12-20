@@ -112,8 +112,9 @@ class Settings(BaseSettings):
     deezer_url: str = "https://api.deezer.com"
     preview_country: str = "US"  # iTunes catalogue to search (two-letter country code)
     coverart_min_interval: float = 0.5  # seconds between Cover Art Archive requests
-    mb_cache_ttl_days: int = 7
-    mb_min_interval: float = 1.1  # seconds between requests (MusicBrainz allows 1 per second)
+    mb_cache_ttl_days: int = 14
+    mb_min_interval: float = 1.5  # seconds between requests (MusicBrainz allows 1 per second on
+    # average; the margin absorbs bursts and the jitter of a shared connection)
     mb_max_retries: int = 3
     mb_refresh_days: int = 30  # re-sync artists whose metadata is older than this
     coverart_enabled: bool = True

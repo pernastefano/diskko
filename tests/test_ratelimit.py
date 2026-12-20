@@ -50,3 +50,37 @@ def test_limiters_are_shared_per_service():
     first = get_limiter("test-service", 1.0)
     assert get_limiter("test-service", 9.0) is first and first.min_interval == 9.0
     assert get_limiter("test-service", 1.0) is not get_limiter("other-service", 1.0)
+
+
+async def test_refusals_widen_the_interval_and_successes_narrow_it_again():
+    limiter, ft = make()
+    await limiter.wait()
+    limiter.throttled()
+    await limiter.wait()
+    assert round(ft.sleeps[-1], 6) == 1.1  # the slot taken before the refusal
+    await limiter.wait()
+    assert round(ft.sleeps[-1], 6) == 1.6  # 1.1 + 0.5 after the refusal
+    for _ in range(5):
+        limiter.ok()
+    await limiter.wait()
+    await limiter.wait()
+    assert round(ft.sleeps[-1], 6) == 1.1  # back to the configured interval
+
+
+async def test_the_widening_has_a_ceiling():
+    limiter, _ = make()
+    for _ in range(50):
+        limiter.throttled()
+    assert limiter._extra == limiter.MAX_EXTRA
+
+
+async def test_penalty_remaining_and_last_success():
+    limiter, ft = make()
+    assert limiter.seconds_since_ok() is None and limiter.penalty_remaining() == 0
+    await limiter.wait()
+    assert limiter.penalty_remaining() == 0  # normal spacing is not a penalty
+    limiter.penalize(30)
+    assert 28 < limiter.penalty_remaining() <= 30
+    limiter.ok()
+    ft.t += 60
+    assert round(limiter.seconds_since_ok()) == 60

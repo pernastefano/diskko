@@ -128,7 +128,10 @@ async def test_musicbrainz_ok_sends_user_agent_and_json_format(isettings):
 
 
 async def test_musicbrainz_throttling_and_errors(isettings):
+    from app.integrations import ratelimit
+
     for status, code, detail in ((503, "rate_limited", ""), (404, "http_error", "404")):
+        ratelimit._LIMITERS.clear()  # a refusal pauses the shared limiter: start fresh
         with respx.mock(base_url=MB) as mock:
             mock.get(f"/release-group/{SAMPLE_RELEASE_GROUP}").respond(status)
             result = await run_check(MusicBrainz(isettings))
@@ -209,3 +212,28 @@ def test_check_jobs_are_deduplicated(session_factory):
     assert first == second
     with session_factory() as db:
         assert db.scalar(select(func.count(Job.id))) == 1
+
+
+async def test_musicbrainz_check_goes_through_the_shared_limiter(isettings):
+    from app.integrations.ratelimit import get_limiter
+
+    limiter = get_limiter("musicbrainz", isettings.mb_min_interval)
+    with respx.mock(base_url=MB) as mock:
+        mock.get(f"/release-group/{SAMPLE_RELEASE_GROUP}").respond(503)
+        first = await run_check(MusicBrainz(isettings))
+        assert first.code == "rate_limited" and limiter.penalty_remaining() > 0
+        # it just refused: the next check does not insist
+        route = mock.get(f"/release-group/{SAMPLE_RELEASE_GROUP}").respond(200, json={})
+        before = route.call_count
+        second = await run_check(MusicBrainz(isettings))
+    assert second.code == "rate_limited" and route.call_count == before
+
+
+async def test_musicbrainz_check_skips_the_request_after_a_recent_success(isettings):
+    from app.integrations.ratelimit import get_limiter
+
+    get_limiter("musicbrainz", isettings.mb_min_interval).ok()  # a job just got an answer
+    with respx.mock(base_url=MB, assert_all_called=False) as mock:
+        route = mock.get(f"/release-group/{SAMPLE_RELEASE_GROUP}").respond(503)
+        result = await run_check(MusicBrainz(isettings))
+    assert result.ok and route.call_count == 0

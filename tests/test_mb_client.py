@@ -307,7 +307,7 @@ async def test_cache_expires_after_the_ttl(make_client, clock):
         route = mock.get("/artist").respond(json={"artists": []})
         async with make_client() as client:
             await client.search_artists("A")
-            clock.state["now"] += timedelta(days=6)
+            clock.state["now"] += timedelta(days=13)
             await client.search_artists("A")
             assert route.call_count == 1
             clock.state["now"] += timedelta(days=2)
@@ -360,3 +360,57 @@ async def test_nirvana_browse_pages_are_cached_per_artist(make_client):
             await client.browse_release_groups(NIRVANA_US)
             await client.browse_release_groups(NIRVANA_US)
     assert route.call_count == 1
+
+
+# ------------------------------------------------------- when MusicBrainz struggles
+
+
+async def test_an_expired_answer_is_served_when_musicbrainz_is_not_answering(make_client, clock):
+    with respx.mock(base_url=BASE) as mock:
+        route = mock.get("/artist").mock(
+            side_effect=[httpx.Response(200, json=load("artist_search_aretha.json"))]
+            + [httpx.Response(503)] * 4
+        )
+        async with make_client() as client:
+            fresh = await client.search_artists("Aretha Franklin")
+            clock.state["now"] += timedelta(days=60)  # long expired
+            stale = await client.search_artists("Aretha Franklin")
+    assert [h.mbid for h in stale] == [h.mbid for h in fresh]
+    assert route.call_count == 5  # one answer, then a full round of refused retries
+
+
+async def test_a_forced_refresh_does_not_hide_the_failure_behind_old_data(make_client, clock):
+    with respx.mock(base_url=BASE) as mock:
+        mock.get("/artist").mock(
+            side_effect=[httpx.Response(200, json=load("artist_search_aretha.json"))]
+            + [httpx.Response(503)] * 4
+        )
+        async with make_client() as client:
+            await client.search_artists("Aretha Franklin")
+            with pytest.raises(MusicBrainzError, match="HTTP 503"):
+                await client.search_artists("Aretha Franklin", force=True)
+
+
+async def test_a_paused_service_still_serves_the_cache(make_client, clock):
+    from app.integrations import breaker
+
+    with respx.mock(base_url=BASE) as mock:
+        route = mock.get("/artist").respond(json=load("artist_search_aretha.json"))
+        async with make_client() as client:
+            await client.search_artists("Aretha Franklin")
+            clock.state["now"] += timedelta(days=60)
+            breaker.BREAKERS.failure("musicbrainz", 1, 600.0)  # open the breaker
+            assert len(await client.search_artists("Aretha Franklin")) == 1
+            with pytest.raises(breaker.ServiceBreakerOpen):
+                await client.search_artists("Someone else")
+    assert route.call_count == 1
+
+
+async def test_a_refusal_makes_the_limiter_ask_less_often(make_client, ft):
+    with respx.mock(base_url=BASE) as mock:
+        mock.get("/artist").mock(
+            side_effect=[httpx.Response(503), httpx.Response(200, json={"artists": []})]
+        )
+        async with make_client() as client:
+            await client.search_artists("A")
+            assert client._limiter._extra > 0
