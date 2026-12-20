@@ -1,7 +1,7 @@
 {% from "_covers.html" import cover %}
 {# needs the artist context. Polls itself while covers are downloading or the artist is syncing. #}
 <div id="artist-sections"
-     {% if covers_active or syncing %}hx-get="/m/artist/{{ artist.id }}/sections{{ '?all=1' if show_all else '' }}" hx-trigger="every 3s" hx-swap="outerHTML"{% endif %}>
+     {% if covers_active or syncing %}hx-get="/m/artist/{{ artist.id }}/sections{{ '?all=1' if show_all else '' }}" hx-trigger="every 3s [dkIdle()]" hx-swap="outerHTML"{% endif %}>
 
   <h2 class="mb-2 mt-6 text-lg font-semibold">{{ t('artist.owned') }} <span class="text-sm font-normal text-slate-500">({{ sections.owned_total }})</span></h2>
   {% for category, items in sections.owned %}

@@ -784,3 +784,24 @@ async def test_a_new_download_starts_in_an_empty_folder(jsettings, session_facto
         "2 file(s) of an earlier download were deleted" in m
         for m in logs(session_factory, "download_monitor", request_id)
     )
+
+
+async def test_a_folder_with_another_number_of_tracks_waits_for_the_user(
+    jsettings, session_factory, fake
+):
+    fake.responses = [flac_album("alice", GOOD, count=12)]  # the album has 10 tracks
+    request_id = make_request(session_factory)
+    request = await run(jsettings, session_factory, fake, request_id, statuses=("awaiting_choice",))
+    assert request.status == "awaiting_choice" and request.candidate_index == -1
+    assert candidates(session_factory, request_id)  # offered, not downloaded
+    assert posts(fake, "/transfers/downloads/alice") == []
+    assert any("sure enough" in m for m in logs(session_factory, "slskd_search", request_id))
+
+
+async def test_an_album_whose_tracks_are_unknown_is_never_downloaded_unasked(
+    jsettings, session_factory, fake
+):
+    fake.responses = [flac_album("alice", GOOD)]
+    request_id = make_request(session_factory, tracks=None)
+    request = await run(jsettings, session_factory, fake, request_id, statuses=("awaiting_choice",))
+    assert request.status == "awaiting_choice" and request.candidate_index == -1

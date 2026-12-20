@@ -275,16 +275,22 @@ def choose_release_option(
 
 
 def back_to_choosing(
-    db: Session, request_id: int, *, dest_dir: str | None = None, notify: bool = True
+    db: Session,
+    request_id: int,
+    *,
+    dest_dir: str | None = None,
+    notify: bool = True,
+    keep_candidate: bool = False,
 ) -> None:
     """The download was discarded (its files are in the quarantine): the request goes back to the
-    choice of a folder, without the one that was no good. The user may pick another candidate or
-    search the network by hand."""
+    choice of a folder, without the one that was no good (unless `keep_candidate`: the user only
+    stopped it, and may start it again). The user may pick another candidate or search the
+    network by hand."""
     request = db.get(DownloadRequest, request_id)
     if request is None or request.status == REQ_CANCELLED:
         return
     kept = candidates_of(request)
-    if 0 <= request.candidate_index < len(kept):
+    if not keep_candidate and 0 <= request.candidate_index < len(kept):
         del kept[request.candidate_index]
     request.candidates_json = json.dumps([c.to_dict() for c in kept])
     request.candidate_index = -1
@@ -317,15 +323,20 @@ def download_leftovers(db: Session, request: DownloadRequest) -> dict | None:
 
 def stop_download(db: Session, request: DownloadRequest) -> dict:
     """The user stops a download that is not getting anywhere (stuck at 80%, an endless remote
-    queue): the candidate is dropped and the request goes back to the choice of a folder, with the
-    others and the search by hand. Returns what the cleanup job needs: the transfers to take out
-    of SLSKD and the folder the abandoned files are in (the caller queues the job, and stops the
-    monitor). The next download goes to a new folder, so it cannot meet the files left behind."""
+    queue): the request goes back to the choice of a folder, with all the candidates (this one
+    too, to start again) and the search by hand. Returns what the cleanup job needs: the transfers
+    to take out of SLSKD and the folder the abandoned files are in (the caller queues the job, and
+    stops the monitor). The next download goes to a new folder, so it cannot meet the files left
+    behind."""
     if request.status not in (REQ_CANDIDATE_FOUND, REQ_DOWNLOADING):
         raise RequestError("request_not_downloading")
     leftovers = download_leftovers(db, request) or {"transfers": [], "dest_dir": None}
     back_to_choosing(
-        db, request.id, dest_dir=f"{DEST_ROOT}/{request.id}-{int(time.time())}", notify=False
+        db,
+        request.id,
+        dest_dir=f"{DEST_ROOT}/{request.id}-{int(time.time())}",
+        notify=False,
+        keep_candidate=True,
     )
     return leftovers
 

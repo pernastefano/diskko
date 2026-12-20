@@ -364,7 +364,10 @@ def make_external(db):
 def test_similar_artists_load_through_a_job(app, admin_client, db):
     artist = make_external(db)
     first = post(admin_client, f"/artist/{artist.id}/similar", page="/dashboard")
-    assert 'data-similar-state="loading"' in first.text and 'hx-trigger="every 3s"' in first.text
+    assert (
+        'data-similar-state="loading"' in first.text
+        and 'hx-trigger="every 3s [dkIdle()]"' in first.text
+    )
     again = post(admin_client, f"/artist/{artist.id}/similar", page="/dashboard")
     assert 'data-similar-state="loading"' in again.text
     assert len(jobs(db, "fetch_similar_artists")) == 1

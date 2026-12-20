@@ -1,5 +1,5 @@
 {# needs: artist, state (ready|loading|none), bio (ArtistBio or none), short #}
-<div id="artist-bio" {% if state == 'loading' %}hx-get="/artist/{{ artist.id }}/bio" hx-trigger="every 3s" hx-swap="outerHTML"{% endif %}>
+<div id="artist-bio" {% if state == 'loading' %}hx-get="/artist/{{ artist.id }}/bio" hx-trigger="every 3s [dkIdle()]" hx-swap="outerHTML"{% endif %}>
   {% if bio %}
     <p class="text-sm leading-relaxed text-slate-700" data-bio>{{ short }}</p>
     <p class="mt-1 text-xs text-slate-500" data-bio-credit>

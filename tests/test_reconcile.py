@@ -350,7 +350,7 @@ async def test_the_request_page_shows_the_downloaded_files_against_the_album(env
     await park(env)
     html = admin_client.get("/requests/1").text
     assert "data-downloaded-match" in html and html.count("data-downloaded-file") == 3
-    assert "data-missing-track" in html and "Bonus Track" in html  # the track no file stands for
+    assert 'data-row="no_file"' in html and "Bonus Track" in html  # the track no file stands for
     assert 'href="/requests/1/reconcile"' in html  # to change the pairing or the release
     assert "data-release-discard" in html
 
@@ -418,17 +418,18 @@ async def test_the_request_page_says_which_track_has_no_file_and_which_file_no_t
     await park(env)
     html = admin_client.get("/requests/1").text
     assert "data-downloaded-match" in html and html.count("data-row=") == 4
-    assert 'data-row="no_file"' in html and "No downloaded file" in html
+    assert 'data-row="no_file"' in html and "No matching file" in html
     assert "Bonus Track" in html and "Expected track" in html
-    head = html.split("data-match-table", 1)[1].split("</thead>", 1)[0]
-    for column in ("Downloaded file", "Length", "#", "Expected track"):
+    table = html.split('data-pair-table="downloaded"', 1)[1]
+    head = table.split("<ul", 1)[0]
+    for column in ("File", "Expected track"):
         assert column in head, column
-    first = html.split('data-row="paired"', 1)[1].split("</tr>", 1)[0]
-    for cell in ("file", "file-length", "position", "track", "track-length"):
-        assert f'data-col="{cell}"' in first, cell  # file+length, position, name, length
+    first = table.split('data-row="paired"', 1)[1].split("</li>", 1)[0]
+    for cell in ("data-pair-file", "data-pair-track"):
+        assert cell in first, cell  # the file with its length, the track with its length
     assert "data-files" not in html and "requests.files" not in html
     # one release is shown (the best fit), not a list of alternatives
-    assert html.count("data-use-release") == 1 and "data-release-tab" not in html
+    assert "data-release-tab" not in html
     assert "data-reconcile-link" in html and "data-release-discard" in html
 
 
@@ -436,7 +437,7 @@ async def test_a_file_that_is_none_of_the_tracks_is_labelled(env, admin_client):
     settings, factory, music, downloads = env
     await park(env, titles=TITLES[:2])  # two tracks, three files
     html = admin_client.get("/requests/1").text
-    assert 'data-row="extra"' in html and "Track not in the release" in html
+    assert 'data-row="extra"' in html and "No matching track" in html
 
 
 # ------------------------------------------------------------- the manual pairing, by track
@@ -629,7 +630,6 @@ async def test_the_buttons_are_on_one_row_in_this_order_with_no_hint(env, admin_
     order = [
         row.index(m)
         for m in (
-            "data-use-release",
             "data-reconcile-link",
             "data-release-discard",
             "data-release-none",
@@ -639,3 +639,51 @@ async def test_the_buttons_are_on_one_row_in_this_order_with_no_hint(env, admin_
     assert order == sorted(order)
     assert "Import without tagging" in row and "Keeps the titles" not in html
     assert "Downloaded files <span" not in html  # the plain list of files is not repeated below
+
+
+# ------------------------------------------------- the page as asked for, and on the phone
+
+
+async def test_the_manual_page_has_the_album_the_table_and_the_two_boxes_below(env, admin_client):
+    await park(env)
+    html = admin_client.get("/requests/1/reconcile").text
+    assert "Manual matching" in html and "data-reconcile-album" in html
+    assert html.count("data-file-select") == 4  # one drop-down for each track of the release
+    # the tracks first, then what is left over of the files, then the two boxes
+    assert (
+        html.index("data-manual-table")
+        < html.index("data-this-album")
+        < html.index("data-find-album")
+    )
+    assert 'data-complete="no"' in html  # a track with no file: the table is yellow
+    assert "No matching track" in html and "data-unassigned-file" in html  # rows made by Alpine
+    option = html.split("data-file-select", 1)[1].split("</select>", 1)[0]
+    assert "0.flac" in option and "0:03" in option  # name, number and length of each file
+
+
+async def test_the_manual_page_works_on_the_phone_with_its_own_links(env, admin_client):
+    await park(env)
+    html = admin_client.get("/m/requests/1/reconcile").text
+    assert "data-m-tabbar" in html and "Manual matching" in html
+    assert 'action="/m/requests/1/reconcile/import"' in html
+    assert 'action="/m/requests/1/reconcile/find"' in html
+    assert 'action="/requests/1/' not in html  # nothing sends the phone to the desktop pages
+    assert 'href="/m/requests/1"' in html
+    request_page = admin_client.get("/m/requests/1").text
+    assert 'href="/m/requests/1/reconcile"' in request_page
+
+
+async def test_importing_from_the_phone_goes_back_to_the_phone_page(env, admin_client):
+    settings, factory, music, downloads = env
+    await park(env)
+    state = state_of(factory)
+    mapping = [
+        f"{i}|{state['options'][0]['pairs'][f['name']]}" for i, f in enumerate(state["files"])
+    ]
+    r = post(
+        admin_client,
+        "/m/requests/1/reconcile/import",
+        {"release": RELEASE_MBID, "map": mapping},
+        page="/m/requests/1/reconcile",
+    )
+    assert r.status_code == 303 and r.headers["location"] == "/m/requests/1"

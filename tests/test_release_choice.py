@@ -177,9 +177,8 @@ async def test_the_request_page_asks_which_release_and_the_phone_too(env, app, a
     page = admin_client.get("/requests/1").text
     assert "data-release-choice" in page and f'data-release="{RELEASE_MBID}"' in page
     assert "3 of 3 files match a track" in page and "Bonus Track" in page
-    assert (
-        "data-use-release" in page and "data-release-none" in page and "data-release-reject" in page
-    )
+    assert "data-release-none" in page and "data-release-reject" in page
+    assert "data-reconcile-link" in page and "data-release-discard" in page
     assert "data-choose" not in page  # no download candidates to pick any more
     mobile = admin_client.get("/m/requests/1").text
     assert "data-release-choice" in mobile and 'action="/m/requests/1/release"' in mobile

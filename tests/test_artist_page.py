@@ -441,7 +441,10 @@ def test_the_page_polls_while_covers_download_and_stops_after(app, admin_client,
     from app.jobs import engine
 
     text = page(admin_client, f"/artist/{pending['id']}")
-    assert f'hx-get="/artist/{pending["id"]}/sections"' in text and 'hx-trigger="every 3s"' in text
+    assert (
+        f'hx-get="/artist/{pending["id"]}/sections"' in text
+        and 'hx-trigger="every 3s [dkIdle()]"' in text
+    )
     with app.state.session_factory() as db:
         engine.claim_next(db, "coverart")
         engine.finish_success(db, jobs(app)[0].id)

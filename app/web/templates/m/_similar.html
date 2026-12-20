@@ -1,5 +1,5 @@
 {# needs: artist, state (ready|loading|unavailable|failed), items #}
-<div id="similar" {% if state == 'loading' %}hx-get="/m/artist/{{ artist.id }}/similar" hx-trigger="every 3s" hx-swap="outerHTML"{% endif %}>
+<div id="similar" {% if state == 'loading' %}hx-get="/m/artist/{{ artist.id }}/similar" hx-trigger="every 3s [dkIdle()]" hx-swap="outerHTML"{% endif %}>
   {% if state == 'loading' %}
     <p class="rounded-lg border border-dashed border-slate-300 bg-white px-3 py-5 text-center text-sm text-slate-500" data-similar-state="loading">{{ t('similar.loading') }}</p>
   {% elif state == 'unavailable' %}

@@ -1,7 +1,7 @@
 {# The request button of an album. Needs: artist, g (release group), status, info, unavailable.
    Polls itself while the request runs. #}
 {% set running = status in ('queued', 'searching', 'candidate_found', 'downloading', 'downloaded', 'postprocessing', 'importing') %}
-<div id="request-{{ g.id }}" class="text-right" {% if running and info %}hx-get="/m/requests/{{ info.id }}/control" hx-trigger="every 3s" hx-swap="outerHTML"{% endif %}>
+<div id="request-{{ g.id }}" class="text-right" {% if running and info %}hx-get="/m/requests/{{ info.id }}/control" hx-trigger="every 3s [dkIdle()]" hx-swap="outerHTML"{% endif %}>
   {% if status %}
     {% set r = info %}
     {% if info %}<a href="/m/requests/{{ info.id }}" class="m-tap inline-flex items-center no-underline">{% endif %}{% include "_request_badge.html" %}{% if info %}</a>{% endif %}

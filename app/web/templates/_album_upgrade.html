@@ -5,7 +5,7 @@
 {% set running = info and info.status in ('queued', 'searching', 'candidate_found', 'awaiting_choice', 'downloading', 'downloaded', 'postprocessing', 'importing') %}
 {% if not offer %}<div id="album-upgrade"></div>{% else %}
 <div id="album-upgrade" class="rounded-lg border border-slate-200 bg-white p-3 shadow-sm"
-     {% if running %}hx-get="/album/{{ group.id }}/upgrade" hx-trigger="every 3s" hx-swap="outerHTML"{% endif %}>
+     {% if running %}hx-get="/album/{{ group.id }}/upgrade" hx-trigger="every 3s [dkIdle()]" hx-swap="outerHTML"{% endif %}>
   <h2 class="text-sm font-semibold">{{ t('album.upgrade.title') }}</h2>
   <p class="mt-1 text-xs text-slate-500" data-upgrade-reason>{{ t('album.upgrade.now', quality=current, minimum=minimum) }}</p>
   {% if error %}<p role="alert" class="mt-2 rounded border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800" data-error>{{ t(error) }}</p>{% endif %}

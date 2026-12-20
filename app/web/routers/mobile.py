@@ -32,6 +32,7 @@ from app.web.routers import auth as auth_web
 from app.web.routers import discovery as discovery_web
 from app.web.routers import library as library_web
 from app.web.routers import preferences as preferences_web
+from app.web.routers import reconcile as reconcile_web
 from app.web.routers import requests as requests_web
 from app.web.templating import current_lang, render
 
@@ -347,9 +348,10 @@ def requests_list(request: Request, db: DB, auth: UserAuth, status: str = "all",
 
 
 def _request_detail(request: Request, db: DB, auth: UserAuth, request_id: int) -> dict:
-    ctx = requests_web._detail_context(db, auth, requests_web._get(db, auth, request_id))
+    ctx = requests_web._detail_context(
+        db, auth, requests_web._get(db, auth, request_id), request.app.state.settings
+    )
     ctx["job"] = None  # the jobs are for the desktop
-    ctx["top_candidates"] = ctx["candidates"][:8]
     return ctx
 
 
@@ -394,6 +396,128 @@ def request_retry(
     request: Request, db: DB, auth: UserAuth, request_id: int, query: Annotated[str, Form()] = ""
 ):
     return to_mobile(requests_web.request_retry(request, db, auth, request_id, query, ""))
+
+
+@router.post("/requests/{request_id}/search")
+def request_search(
+    request: Request, db: DB, auth: UserAuth, request_id: int, query: Annotated[str, Form()] = ""
+):
+    return to_mobile(requests_web.request_network_search(request, db, auth, request_id, query))
+
+
+# The matching by hand: the pages of the web interface, in the phone's own layout (the template
+# picks it from the address); what they redirect to is sent to the phone's pages.
+
+
+@router.get("/requests/{request_id}/reconcile")
+def reconcile_page(
+    request: Request,
+    db: DB,
+    auth: UserAuth,
+    request_id: int,
+    release: str = "",
+    q: str = "",
+    mode: str = "title",
+    scope: str = "all",
+):
+    return to_mobile(
+        reconcile_web.reconcile_page(request, db, auth, request_id, release, q, mode, scope)
+    )
+
+
+@router.get("/requests/{request_id}/reconcile/results")
+def reconcile_results(
+    request: Request,
+    db: DB,
+    auth: UserAuth,
+    request_id: int,
+    q: str = "",
+    mode: str = "title",
+    scope: str = "all",
+):
+    return reconcile_web.reconcile_results(request, db, auth, request_id, q, mode, scope)
+
+
+@router.get("/requests/{request_id}/reconcile/releases")
+def reconcile_releases(
+    request: Request,
+    db: DB,
+    auth: UserAuth,
+    request_id: int,
+    rg: str = "",
+    q: str = "",
+    mode: str = "title",
+    scope: str = "all",
+):
+    return reconcile_web.reconcile_releases(request, db, auth, request_id, rg, q, mode, scope)
+
+
+@router.post("/requests/{request_id}/reconcile/releases")
+def reconcile_releases_start(
+    request: Request,
+    db: DB,
+    auth: UserAuth,
+    request_id: int,
+    rg: Annotated[str, Form()] = "",
+    q: Annotated[str, Form()] = "",
+    mode: Annotated[str, Form()] = "title",
+    scope: Annotated[str, Form()] = "all",
+):
+    return reconcile_web.reconcile_releases_start(request, db, auth, request_id, rg, q, mode, scope)
+
+
+@router.post("/requests/{request_id}/reconcile/rebuild")
+def reconcile_rebuild(request: Request, db: DB, auth: UserAuth, request_id: int):
+    return to_mobile(reconcile_web.reconcile_rebuild(request, db, auth, request_id))
+
+
+@router.post("/requests/{request_id}/reconcile/reload")
+def reconcile_reload(request: Request, db: DB, auth: UserAuth, request_id: int):
+    return to_mobile(reconcile_web.reconcile_reload(request, db, auth, request_id))
+
+
+@router.post("/requests/{request_id}/reconcile/find")
+def reconcile_find(
+    request: Request,
+    db: DB,
+    auth: UserAuth,
+    request_id: int,
+    q: Annotated[str, Form()] = "",
+    mode: Annotated[str, Form()] = "title",
+    scope: Annotated[str, Form()] = "all",
+):
+    return to_mobile(reconcile_web.reconcile_find(request, db, auth, request_id, q, mode, scope))
+
+
+@router.post("/requests/{request_id}/reconcile/group")
+def reconcile_group(
+    request: Request,
+    db: DB,
+    auth: UserAuth,
+    request_id: int,
+    choice: Annotated[str, Form()] = "",
+    release: Annotated[str, Form()] = "",
+    q: Annotated[str, Form()] = "",
+    mode: Annotated[str, Form()] = "title",
+    scope: Annotated[str, Form()] = "all",
+):
+    return to_mobile(
+        reconcile_web.reconcile_group(
+            request, db, auth, request_id, choice, release, q, mode, scope
+        )
+    )
+
+
+@router.post("/requests/{request_id}/reconcile/import")
+def reconcile_import(
+    request: Request,
+    db: DB,
+    auth: UserAuth,
+    request_id: int,
+    release: Annotated[str, Form()] = "",
+    map: Annotated[list[str] | None, Form()] = None,  # noqa: A002 - the field of the form
+):
+    return to_mobile(reconcile_web.reconcile_import(request, db, auth, request_id, release, map))
 
 
 @router.post("/requests/{request_id}/delete")

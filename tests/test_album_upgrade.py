@@ -103,7 +103,7 @@ def test_a_running_upgrade_replaces_the_form_and_is_not_repeated(admin_client, d
     assert len(requests_in(db)) == 1 and requests_in(db)[0].quality_key == "flac_standard"
     assert "data-upgrade-status" in again.text and "data-upgrade-button" not in again.text
     page = admin_client.get(f"/album/{group.id}").text
-    assert 'hx-trigger="every 3s"' in page and "data-upgrade-button" not in page
+    assert 'hx-trigger="every 3s [dkIdle()]"' in page and "data-upgrade-button" not in page
 
 
 def test_the_upgrade_section_follows_the_request(admin_client, db, owned):

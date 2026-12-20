@@ -1,5 +1,6 @@
+{% set P = '/m' if request.url.path.startswith('/m/') else '' %}
 {# needs: r, search (state idle|not_configured|searching|failed|results, hits), q, form_query #}
-<div id="find-results" {% if search.state == 'searching' %}hx-get="/requests/{{ r.id }}/reconcile/results?{{ form_query }}" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
+<div id="find-results" {% if search.state == 'searching' %}hx-get="{{ P }}/requests/{{ r.id }}/reconcile/results?{{ form_query }}" hx-trigger="every 2s [dkIdle()]" hx-swap="outerHTML"{% endif %}>
   {% if search.state == 'idle' %}
     {% if searched %}<p class="text-sm text-slate-500" data-find-state="idle">{{ t('albummatch.search_hint') }}</p>{% endif %}
   {% elif search.state == 'not_configured' %}
@@ -22,7 +23,7 @@
             </div>
             <button type="button" class="inline-flex items-center gap-1 rounded-md border border-indigo-300 px-3 py-1.5 text-sm font-medium text-indigo-700 hover:bg-indigo-50"
                     @click="open = !open" :aria-expanded="open" data-show-releases
-                    hx-post="/requests/{{ r.id }}/reconcile/releases" hx-trigger="click once" hx-target="#rel-{{ g.mbid }}" hx-swap="innerHTML"
+                    hx-post="{{ P }}/requests/{{ r.id }}/reconcile/releases" hx-trigger="click once" hx-target="#rel-{{ g.mbid }}" hx-swap="innerHTML"
                     hx-vals='{{ {"rg": g.mbid, "q": q, "mode": mode, "scope": scope}|tojson|e }}'>
               <svg class="h-4 w-4 transition-transform" :class="open ? 'rotate-90' : ''" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M7.21 14.77a.75.75 0 0 1 .02-1.06L11.17 10 7.23 6.29a.75.75 0 1 1 1.04-1.08l4.5 4.25a.75.75 0 0 1 0 1.08l-4.5 4.25a.75.75 0 0 1-1.06-.02Z" clip-rule="evenodd"/></svg>
               {{ t('reconcile.releases.show') }}

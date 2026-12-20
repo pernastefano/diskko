@@ -2,6 +2,7 @@
 
 import asyncio
 
+from app.integrations.musicbrainz_client import MusicBrainzError
 from app.integrations.slskd_client import (
     SlskdAuthError,
     SlskdClient,
@@ -11,6 +12,7 @@ from app.integrations.slskd_client import (
 from app.jobs import engine
 from app.jobs.context import JobContext
 from app.jobs.errors import JobCancelled, PermanentJobError, RetryLater
+from app.jobs.handlers.fetch_tracklist import read_tracklist
 from app.jobs.registry import job_handler
 from app.models import (
     MODE_MANUAL,
@@ -21,7 +23,12 @@ from app.models import (
     DownloadRequest,
 )
 from app.services import downloads as svc
-from app.services.candidate_selection import SearchStep, search_plan, select_candidates
+from app.services.candidate_selection import (
+    SearchStep,
+    auto_verdict,
+    search_plan,
+    select_candidates,
+)
 from app.services.quality_profiles import load_profiles
 
 MAX_ATTEMPTS = 2
@@ -42,6 +49,7 @@ def _load(request_id: int):
             return None
         wanted, artist, album = svc.wanted_for(db, request)
         return {
+            "group_id": request.release_group_id,
             "status": request.status,
             "override": request.query_override,
             "mode": request.mode,
@@ -86,6 +94,13 @@ async def slskd_search(ctx: JobContext) -> None:
 
     await ctx.run_db(mark_searching)
     wanted, artist, album = data["wanted"], data["artist"], data["album"]
+    if not wanted.track_count and not browse:
+        # how many tracks the album has decides whether a folder may be downloaded unasked
+        try:
+            await read_tracklist(ctx, data["group_id"])
+            wanted = (await ctx.run_db(_load(request_id)))["wanted"]
+        except (PermanentJobError, MusicBrainzError) as exc:
+            await ctx.log(f"The tracks of the album are not known ({exc}): you will be asked")
     if browse and typed:
         plan = [SearchStep(typed, True)]
     elif data["override"]:
@@ -163,6 +178,17 @@ async def slskd_search(ctx: JobContext) -> None:
         return
 
     manual = browse or data["mode"] == MODE_MANUAL  # a search by hand always waits for you
+    pick = 0
+    if not manual:  # the first folder that is surely the album; none: the user decides
+        verdicts = [auto_verdict(c, wanted) for c in candidates]
+        pick = next((i for i, v in enumerate(verdicts) if v is None), -1)
+        if pick < 0:
+            manual = True
+            await ctx.log(
+                f"No folder is sure enough to download unasked ({verdicts[0]}): "
+                f"the album has {wanted.track_count or '?'} track(s), score of the best "
+                f"{candidates[0].score}"
+            )
 
     def save(db):
         svc.store_candidates(db, request_id, candidates, used)
@@ -172,7 +198,7 @@ async def slskd_search(ctx: JobContext) -> None:
         if manual:
             svc.awaiting_choice(db, request_id)
         else:
-            svc.choose_candidate(db, request, 0)
+            svc.choose_candidate(db, request, pick)
             engine.enqueue(
                 db,
                 "download_monitor",

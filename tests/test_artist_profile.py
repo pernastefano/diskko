@@ -624,7 +624,7 @@ def test_the_description_is_requested_once_and_polled_while_it_loads(app, admin_
     with app.state.session_factory() as db:
         artist_id = make_artist(db, "Radiohead", mbid=MBID).id
     first = admin_client.get(f"/artist/{artist_id}/bio").text  # a GET queues it too
-    assert 'hx-trigger="every 3s"' in first and "Loading the description" in first
+    assert 'hx-trigger="every 3s [dkIdle()]"' in first and "Loading the description" in first
     admin_client.get(f"/artist/{artist_id}/bio")
     with app.state.session_factory() as db:
         jobs = db.scalars(select(Job).where(Job.type == "fetch_artist_profile")).all()

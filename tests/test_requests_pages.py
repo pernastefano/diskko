@@ -70,7 +70,9 @@ def with_candidates(db, request, count=3):
 def test_pressing_the_button_queues_a_search(admin_client, db, album_ids):
     r = request_it(admin_client, album_ids, headers=HX)
     assert r.status_code == 200 and 'data-request-status="queued"' in r.text
-    assert "<html" not in r.text and 'hx-trigger="every 3s"' in r.text  # it follows the request
+    assert (
+        "<html" not in r.text and 'hx-trigger="every 3s [dkIdle()]"' in r.text
+    )  # it follows the request
     [req] = requests_in(db)
     assert (req.status, req.mode, req.quality_key) == ("queued", "auto", "flac_standard")
     [job] = jobs(db, "slskd_search")
@@ -167,7 +169,9 @@ def test_users_see_only_their_requests_and_admins_see_all(admin_client, user_cli
     assert "Album Two" in mine and "Album One" not in mine and "User</th>" not in mine
     everyone = admin_client.get("/requests").text
     assert "Album One" in everyone and "Album Two" in everyone and "bob" in everyone
-    assert 'hx-trigger="every 5s"' in everyone  # something is running: the list refreshes
+    assert (
+        'hx-trigger="every 5s [dkIdle()]"' in everyone
+    )  # something is running: the list refreshes
 
 
 def test_the_list_does_not_poll_when_nothing_runs(admin_client, db, album_ids):
@@ -325,7 +329,7 @@ def test_the_control_partial_follows_the_request(admin_client, db, album_ids):
     svc.set_status(db, req.id, "downloading", progress=70.0)
     db.commit()
     text = admin_client.get(f"/requests/{req.id}/control").text
-    assert "<html" not in text and "70%" in text and 'hx-trigger="every 3s"' in text
+    assert "<html" not in text and "70%" in text and 'hx-trigger="every 3s [dkIdle()]"' in text
     svc.set_status(db, req.id, "downloaded", progress=100.0)
     db.commit()
     done = admin_client.get(f"/requests/{req.id}/control").text
@@ -335,7 +339,7 @@ def test_the_control_partial_follows_the_request(admin_client, db, album_ids):
 def test_the_detail_does_not_poll_once_finished(admin_client, db, album_ids):
     request_it(admin_client, album_ids, headers=HX)
     [req] = requests_in(db)
-    assert 'hx-trigger="every 3s"' in admin_client.get(f"/requests/{req.id}/body").text
+    assert 'hx-trigger="every 3s [dkIdle()]"' in admin_client.get(f"/requests/{req.id}/body").text
     svc.set_status(db, req.id, "downloaded", progress=100.0)
     db.commit()
     assert "every 3s" not in admin_client.get(f"/requests/{req.id}/body").text
@@ -455,8 +459,8 @@ def test_each_folder_is_shown_against_the_tracks_the_album_should_have(admin_cli
     known_tracks(db, album_ids[1])
     text = admin_client.get(f"/requests/{req.id}").text
     assert text.count("data-candidate-match") == 2 and "10 of 11" in text
-    assert text.count("data-expected-files") == 2
-    assert "no file in this folder" in text and "Track 11" in text  # what the folder lacks
+    assert text.count('data-pair-table="candidate"') == 2
+    assert "No matching file" in text and "Track 11" in text  # what the folder lacks
 
 
 def test_the_files_of_a_folder_show_the_expected_track_name_and_length(admin_client, db, album_ids):
@@ -466,14 +470,13 @@ def test_the_files_of_a_folder_show_the_expected_track_name_and_length(admin_cli
     svc.awaiting_choice(db, req.id)
     known_tracks(db, album_ids[1])
     text = admin_client.get(f"/requests/{req.id}").text
-    table = text.split("data-expected-files", 1)[1].split("</table>", 1)[0]
-    head = table.split("<tbody", 1)[0]
-    for column in ("File", "Length", "#", "Track of the release", "Expected"):
+    table = text.split('data-pair-table="candidate"', 1)[1].split("</ul>", 1)[0]
+    head = table.split("<ul", 1)[0]
+    for column in ("File", "Expected track"):
         assert column in head, column
     assert table.count("data-expected-track") == 11  # one row per track of the release
-    assert "Track 1" in table and "3:20" in table  # the name and length the release expects
+    assert "Track 1" in table and "(3:20)" in table  # the name and length the release expects
     assert "FLAC" in table  # the format and size sit under the file name
-    assert "sm:hidden" in text and "data-expected-cards" in text  # a card list for the phone
 
 
 def test_a_candidate_shows_the_folder_first_and_the_user_small_below(admin_client, db, album_ids):
@@ -484,9 +487,9 @@ def test_a_candidate_shows_the_folder_first_and_the_user_small_below(admin_clien
     db.commit()
     row = admin_client.get(f"/requests/{req.id}").text.split('data-candidate="0"', 1)[1]
     row = row.split("data-candidate-files", 1)[0]
-    folder = row.index("truncate font-medium")
+    folder = row.index("break-words font-medium")
     assert row.index("user0") > folder  # the folder name comes first, the user below it
-    assert 'truncate text-[11px] text-slate-500" title="user0"' in row
+    assert 'truncate text-xs text-slate-500" title="user0"' in row
 
 
 def test_the_requests_table_has_fixed_columns_and_only_the_album_is_cut(
@@ -596,9 +599,9 @@ def test_a_download_can_be_stopped_to_choose_another_candidate(admin_client, db,
     assert r.status_code == 303 and r.headers["location"] == f"/requests/{rid}"
     db.expire_all()
     req = db.get(DownloadRequest, rid)
-    # back to the choice, without the folder that got stuck, and no file of it is kept
+    # back to the choice, with every folder still listed (the stopped one too), no file is kept
     assert req.status == "awaiting_choice" and req.candidate_index == -1 and req.progress == 0
-    assert [c.username for c in svc.candidates_of(req)] == [c.username for c in before[1:]]
+    assert [c.username for c in svc.candidates_of(req)] == [c.username for c in before]
     assert db.scalar(select(func.count()).select_from(DownloadFile)) == 0
     assert req.dest_dir and req.dest_dir != f"diskko/{rid}"  # the next one gets a clean folder
     # the transfers are taken out of SLSKD by a job, not by the page; the monitor is stopped
@@ -613,6 +616,7 @@ def test_a_download_can_be_stopped_to_choose_another_candidate(admin_client, db,
     # the others are there to choose from, and so is the search by hand
     page = admin_client.get(f"/requests/{rid}").text
     assert 'data-candidate="0"' in page and "data-stop-download" not in page
+    assert page.count("data-choose") == len(before)  # each one can be downloaded (again)
     assert "data-network-search" in page
 
 

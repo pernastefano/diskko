@@ -1,9 +1,10 @@
+{% set P = '/m' if request.url.path.startswith('/m/') else '' %}
 {# needs: r, rg_mbid, releases_state (idle|loading|failed|not_configured|ready), fits [{o, rows, exact}], total, q, mode, scope, state #}
 <div class="rounded-md border border-slate-200 bg-slate-50 p-3 text-sm" data-releases="{{ rg_mbid }}" data-releases-state="{{ releases_state }}"
-     {% if releases_state == 'loading' %}hx-get="/requests/{{ r.id }}/reconcile/releases?rg={{ rg_mbid }}&{{ form_query }}" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
+     {% if releases_state == 'loading' %}hx-get="{{ P }}/requests/{{ r.id }}/reconcile/releases?rg={{ rg_mbid }}&{{ form_query }}" hx-trigger="every 2s [dkIdle()]" hx-swap="outerHTML"{% endif %}>
   {% if releases_state == 'idle' or releases_state == 'failed' %}
     {% if releases_state == 'failed' %}<span class="text-red-700">{{ t('reconcile.releases.failed') }}</span>{% endif %}
-    <button type="button" class="text-indigo-700 hover:underline" hx-post="/requests/{{ r.id }}/reconcile/releases" hx-target="closest [data-releases]" hx-swap="outerHTML"
+    <button type="button" class="text-indigo-700 hover:underline" hx-post="{{ P }}/requests/{{ r.id }}/reconcile/releases" hx-target="closest [data-releases]" hx-swap="outerHTML"
             hx-vals='{{ {"rg": rg_mbid, "q": q, "mode": mode, "scope": scope}|tojson|e }}'>{{ t('reconcile.releases.retry') }}</button>
   {% elif releases_state == 'loading' %}
     <span class="text-slate-500">{{ t('reconcile.releases.loading') }}</span>
@@ -23,7 +24,7 @@
                 · <a class="hover:underline" rel="noopener noreferrer" target="_blank" href="https://musicbrainz.org/release/{{ o.mbid }}">MusicBrainz ↗</a></span>
               <div class="text-xs {{ 'text-green-700' if f.exact else 'text-amber-800' }}" data-release-fit>{{ t('requests.release.fit', paired=o.paired, files=state.files|length) }}</div>
             </div>
-            <form method="post" action="/requests/{{ r.id }}/reconcile/group">
+            <form method="post" action="{{ P }}/requests/{{ r.id }}/reconcile/group">
               <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
               <input type="hidden" name="choice" value="mbid:{{ rg_mbid }}"><input type="hidden" name="release" value="{{ o.mbid }}">
               <input type="hidden" name="q" value="{{ q }}"><input type="hidden" name="mode" value="{{ mode }}"><input type="hidden" name="scope" value="{{ scope }}">

@@ -32,6 +32,7 @@ AUDIO_EXTENSIONS = frozenset(
 _LOSSLESS_EXT = {"wv": "wavpack", "aif": "aiff", "alac": "alac"} | {c: c for c in LOSSLESS_CODECS}
 
 MIN_SCORE = 0.55  # below this a candidate is not offered at all
+AUTO_MIN_SCORE = 0.80  # below this a candidate is never downloaded without asking the user
 NAME_GATE = 0.60  # the folder name must resemble the album at least this much
 V0_RANGE = (200, 275)  # kbps of a variable bit rate file that is a LAME V0
 
@@ -237,6 +238,12 @@ def _name_score(group: _Group, wanted: Wanted) -> tuple[float, float]:
     album = clean_title(wanted.album)
     artist = name_key(wanted.artist)
     sim_album = max(fuzz.ratio(folder, album), fuzz.partial_ratio(album, folder) * 0.95) / 100
+    if fuzz.ratio(album, name_key(wanted.artist)) >= 85:
+        # a self-titled album ("Taylor Swift" by Taylor Swift): the artist's name is in every
+        # folder of the artist, so what is left of the name without it must be the album
+        rest = " ".join(w for w in folder.replace(name_key(wanted.artist), " ", 1).split())
+        rest = " ".join(w for w in rest.split() if not (w.isdigit() and len(w) == 4))
+        sim_album = 1.0 if not rest else fuzz.ratio(rest, album) / 100
     sim_artist = max(fuzz.partial_ratio(artist, near), fuzz.partial_ratio(artist, folder)) / 100
     return sim_album, sim_artist
 
@@ -376,6 +383,18 @@ def select_candidates(
         kept = list(best_by_user.values())
     ranked = sorted(kept, key=lambda c: (-c.score, c.queue_length, c.username.lower(), c.directory))
     return ranked[:limit]
+
+
+def auto_verdict(candidate: Candidate, wanted: Wanted) -> str | None:
+    """Why a candidate must not be downloaded without asking the user, or None when it is safe:
+    the tracks of the album must be known and as many as the folder holds, and the score high."""
+    if not wanted.track_count:
+        return "tracks_unknown"
+    if candidate.track_count != wanted.track_count:
+        return "track_count"
+    if candidate.score < AUTO_MIN_SCORE:
+        return "score"
+    return None
 
 
 def group_by_subdir(candidate: Candidate) -> dict[str, list[dict[str, Any]]]:

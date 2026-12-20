@@ -1,0 +1,51 @@
+{# Pieces of the request page (desktop and phone share them).
+   Import: {% from "_request_parts.html" import pair_table, search_box with context %} #}
+{% macro mmss(s) %}{% if s %}{{ s // 60 }}:{{ '%02d' % (s % 60) }}{% else %}—{% endif %}{% endmacro %}
+
+{# The files on the left (number and name, length; under it format and size) and the tracks the
+   release expects on the right (number, title, length). Whatever has no counterpart says so.
+   `rows` come from app.web.pairing; `alone`: the tracks are not known, only the files are shown.
+   On a phone the track goes under its file. #}
+{% macro pair_table(rows, kind='', alone=false) %}
+  <div class="overflow-hidden rounded-md border border-slate-200 bg-white text-sm" data-pair-table="{{ kind }}">
+    <div class="hidden gap-4 bg-slate-50 px-3 py-1.5 text-xs font-medium uppercase tracking-wide text-slate-500 sm:grid {{ '' if alone else 'sm:grid-cols-2' }}">
+      <div>{{ t('pair.col.file') }}</div>{% if not alone %}<div>{{ t('pair.col.track') }}</div>{% endif %}
+    </div>
+    <ul class="divide-y divide-slate-100">
+      {% for row in rows %}
+        {% set state = 'paired' if row.paired else ('no_file' if row.track else 'extra') %}
+        <li class="grid gap-x-4 gap-y-1 px-3 py-2 {{ '' if alone else 'sm:grid-cols-2' }} {{ 'bg-amber-50' if state != 'paired' and not alone else '' }}" data-row="{{ state }}" {% if row.file %}data-downloaded-file{% endif %}{% if row.track %} data-expected-track{% endif %}>
+          <div class="min-w-0" data-pair-file>
+            {% if row.file %}
+              <div class="break-words">{% if row.file.number %}<span class="tabular-nums text-slate-400">{{ row.file.number }}</span> {% endif %}<span class="text-slate-800">{{ row.file.name }}</span>
+                <span class="whitespace-nowrap text-xs tabular-nums {{ 'font-medium text-amber-700' if row.far else 'text-slate-500' }}">({{ mmss(row.file.seconds) }})</span></div>
+              {% if row.file.info %}<div class="text-xs text-slate-500">{{ row.file.info }}</div>{% endif %}
+            {% else %}<span class="text-amber-800" data-no-file>{{ t('pair.no_file') }}</span>{% endif %}
+          </div>
+          {% if not alone %}
+            <div class="min-w-0 sm:border-l-0" data-pair-track>
+              {% if row.track %}
+                <span class="text-slate-400 sm:hidden" aria-hidden="true">↳ </span><span class="tabular-nums text-slate-400">{{ row.track.number }}</span> {{ row.track.title }}
+                <span class="whitespace-nowrap text-xs tabular-nums text-slate-500">({{ mmss(row.track.seconds) }})</span>
+              {% else %}<span class="text-amber-800" data-no-track>{{ t('pair.no_track') }}</span>{% endif %}
+            </div>
+          {% endif %}
+        </li>
+      {% endfor %}
+    </ul>
+  </div>
+{% endmacro %}
+
+{# The free search on SLSKD. `prefix` is "" on the desktop and "/m" on the phone. #}
+{% macro search_box(prefix, r, value) %}
+  <form method="post" action="{{ prefix }}/requests/{{ r.id }}/search" class="mb-4 rounded-lg border border-slate-200 bg-white p-3 shadow-sm sm:p-4" data-network-search>
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label for="net-query" class="block text-sm font-medium text-slate-700">{{ t('requests.net_search') }}</label>
+    <div class="mt-1 flex flex-col gap-2 sm:flex-row">
+      <input id="net-query" name="query" required maxlength="255" value="{{ value }}" autocomplete="off" enterkeyhint="search"
+             class="m-tap block min-w-0 flex-1 rounded-md border border-slate-300 px-3 py-1.5 text-sm">
+      <button class="m-tap rounded-md bg-indigo-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-indigo-700" data-network-search-button>{{ t('requests.net_search_button') }}</button>
+    </div>
+    <p class="mt-1 text-xs text-slate-500">{{ t('requests.net_search_hint') }}</p>
+  </form>
+{% endmacro %}

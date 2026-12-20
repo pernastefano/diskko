@@ -318,3 +318,36 @@ def test_a_search_by_hand_lists_any_folder_but_still_asks_for_the_minimum_qualit
     assert [c.username for c in found] == ["b"]  # any name, any size, but not below FLAC
     lenient = Wanted("Aretha Franklin", "Lady Soul", 1968, 10, "mp3_128")
     assert {c.username for c in pick([low, flacs], lenient, browse=True)} == {"a", "b"}
+
+
+# ------------------------------------------------- when a folder may be downloaded unasked
+
+
+SELF_TITLED = Wanted("Taylor Swift", "Taylor Swift", 2006, 15, "flac_standard")
+
+
+def test_another_album_of_the_artist_is_not_the_self_titled_one():
+    other = resp("alice", album("Taylor Swift - Lover (2019) [CD FLAC]", 18))
+    right = resp("bob", album("Music\\Taylor Swift\\Taylor Swift (2006)", 15))
+    cands = pick([other, right], wanted=SELF_TITLED)
+    assert [c.username for c in cands] == [
+        "bob"
+    ]  # the folder that only holds the artist's name is out
+
+
+def test_the_artist_folder_with_the_album_inside_still_matches():
+    right = resp("bob", album("Taylor Swift - Taylor Swift", 15))
+    assert [c.username for c in pick([right], wanted=SELF_TITLED)] == ["bob"]
+
+
+def test_a_folder_is_downloaded_unasked_only_when_surely_the_album():
+    from app.services.candidate_selection import auto_verdict
+
+    [cand] = pick([resp("alice", album(GOOD, 10))])
+    assert auto_verdict(cand, WANTED) is None
+    assert (
+        auto_verdict(cand, Wanted("Aretha Franklin", "Lady Soul", 1968, None)) == "tracks_unknown"
+    )
+    assert auto_verdict(cand, Wanted("Aretha Franklin", "Lady Soul", 1968, 11)) == "track_count"
+    cand.score = 0.79
+    assert auto_verdict(cand, WANTED) == "score"

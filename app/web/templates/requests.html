@@ -26,7 +26,7 @@
   <p class="text-sm text-slate-500" data-total>{{ t('requests.total', n=total) }}</p>
 </form>
 
-<div id="requests-list" {% if polling %}hx-get="{{ here }}" hx-trigger="every 5s" hx-select="#requests-list" hx-swap="outerHTML"{% endif %}>
+<div id="requests-list" {% if polling %}hx-get="{{ here }}" hx-trigger="every 5s [dkIdle()]" hx-select="#requests-list" hx-swap="outerHTML"{% endif %}>
   {% if not rows %}
     <p class="rounded-lg border border-slate-200 bg-white px-4 py-6 text-center text-slate-500" data-empty>{{ t('requests.empty') }}</p>
   {% else %}

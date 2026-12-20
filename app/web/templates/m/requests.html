@@ -7,7 +7,7 @@
        class="m-tap inline-flex shrink-0 items-center rounded-lg px-3 text-sm {{ 'bg-indigo-600 text-white' if f == status else 'border border-slate-300' }}">{{ t('requests.filter.' ~ f) }}</a>
   {% endfor %}
 </div>
-<div id="m-requests" {% if polling %}hx-get="{{ here }}" hx-trigger="every 5s" hx-select="#m-requests" hx-swap="outerHTML"{% endif %}>
+<div id="m-requests" {% if polling %}hx-get="{{ here }}" hx-trigger="every 5s [dkIdle()]" hx-select="#m-requests" hx-swap="outerHTML"{% endif %}>
   {% if not rows %}
     <p class="rounded-lg border border-slate-200 bg-white px-3 py-6 text-center text-sm text-slate-500" data-empty>{{ t('requests.empty') }}</p>
   {% else %}

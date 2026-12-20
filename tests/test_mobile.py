@@ -325,7 +325,7 @@ def test_the_requests_list_shows_mine_with_filters_and_progress(
     db.commit()
     html = user_client.get("/m/requests").text
     assert f'href="/m/requests/{req.id}"' in html and "Aretha Now" in html and "40%" in html
-    assert 'hx-trigger="every 5s"' in html
+    assert 'hx-trigger="every 5s [dkIdle()]"' in html
     for f in ("all", "active", "finished", "failed"):
         assert f'data-filter="{f}"' in html
     assert "data-request=" not in user_client.get("/m/requests?status=failed").text

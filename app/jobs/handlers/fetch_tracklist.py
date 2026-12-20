@@ -18,8 +18,15 @@ def tracklist_dedupe_key(release_group_id: int) -> str:
 
 @job_handler("fetch_tracklist", queue="musicbrainz", max_attempts=3, backoff_base=60)
 async def fetch_tracklist(ctx: JobContext) -> None:
-    group_id = int(ctx.payload["release_group_id"])
-    force = bool(ctx.payload.get("force", False))
+    await read_tracklist(
+        ctx, int(ctx.payload["release_group_id"]), bool(ctx.payload.get("force", False))
+    )
+    await ctx.progress(100, "Done")
+
+
+async def read_tracklist(ctx: JobContext, group_id: int, force: bool = False) -> None:
+    """Read the tracks of an album from MusicBrainz and keep them (also used by the search for a
+    download, which needs to know how many tracks the album has)."""
     found = await ctx.run_db(
         lambda db: (
             (g.mbid, g.title, db.get(Artist, g.artist_id).name)
@@ -57,4 +64,3 @@ async def fetch_tracklist(ctx: JobContext) -> None:
         )
     else:
         await ctx.log("MusicBrainz lists no tracks for this album")
-    await ctx.progress(100, "Done")

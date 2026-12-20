@@ -136,13 +136,44 @@
       if (!document.hidden) { htmx.trigger(document.body, 'refreshBell'); }
     });
   </script>
-  {# A section that refreshes itself (the previews being renewed, the tracks being loaded) must not
-     replace an audio element that is playing: the player would be lost and the sound could not
-     be paused. Its polling asks `dkIdle()` first and waits for the music to stop. #}
+  {# A section that refreshes itself (the previews being renewed, the tracks being loaded, a
+     download) must not replace an audio element that is playing (the player would be lost), and not
+     while the finger is moving the page either (on a phone the page would jump). Its polling asks
+     `dkIdle()` first and waits for the music to stop and the scrolling to end. #}
   <script>
+    window.dkLastMove = 0;
+    ['scroll', 'touchmove', 'wheel'].forEach(function (name) {
+      window.addEventListener(name, function () { window.dkLastMove = Date.now(); }, { passive: true });
+    });
     window.dkIdle = function () {
+      if (Date.now() - window.dkLastMove < 1500) { return false; }
       return !Array.prototype.some.call(document.querySelectorAll('audio'), function (a) { return !a.paused && !a.ended; });
     };
+    {# what the user opened in a section that is replaced by its polling (a candidate's files) stays open #}
+    window.dkOpen = window.dkOpen || {};
+  </script>
+  {# A swap above the part of the page that is on screen changes the height of what is over it: a
+     browser without scroll anchoring (Safari) then shows other content. After such a swap the page
+     is moved by the difference, so what the user is looking at stays where it is. #}
+  <script>
+    (function () {
+      var before = null;
+      document.body.addEventListener('htmx:beforeSwap', function (e) {
+        var t = e.detail.target;
+        before = null;
+        if (!t || !t.getBoundingClientRect) { return; }
+        var box = t.getBoundingClientRect();
+        if (box.bottom <= 0 && window.scrollY > 0) {
+          before = { height: document.documentElement.scrollHeight, y: window.scrollY };
+        }
+      });
+      document.body.addEventListener('htmx:afterSwap', function () {
+        if (!before) { return; }
+        var delta = document.documentElement.scrollHeight - before.height;
+        if (delta) { window.scrollTo(0, before.y + delta); }
+        before = null;
+      });
+    })();
   </script>
   {# One preview at a time: starting an audio element pauses every other one #}
   <script>

@@ -27,6 +27,7 @@ from app.services import audit, candidate_compare
 from app.services import downloads as svc
 from app.services.importer import reconcile as reconcile_svc
 from app.services.tracklists import load_tracks
+from app.web import pairing
 from app.web.routers.auth import safe_next
 from app.web.routers.jobs import notify_worker
 from app.web.templating import is_htmx, render
@@ -34,6 +35,7 @@ from app.web.templating import is_htmx, render
 router = APIRouter()
 PAGE_SIZE = 50
 RUNNING = ("queued", "searching", "candidate_found", "downloading")
+RUNNING_DOWNLOAD = ("candidate_found", "downloading")
 # The filters of the list: name -> the statuses it shows (None: all of them).
 FILTERS = {
     "all": None,
@@ -156,14 +158,24 @@ def _detail_context(db: DB, auth: UserAuth, request: DownloadRequest, settings=N
     options = list(state["options"])
     candidates = svc.candidates_of(request)
     expected = _expected_tracks(db, request)
+    comparisons = _comparisons(candidates, expected)
+    downloaded = _downloaded_match(state) if options else None
     return {
         **row,
         "candidates": candidates,
         "expected": expected,
-        "comparisons": _comparisons(candidates, expected)
-        if request.status == REQ_AWAITING_CHOICE
-        else {},
-        "downloaded": _downloaded_match(state) if options else None,
+        "comparisons": comparisons,
+        "candidate_rows": {
+            i: pairing.from_comparison(cmp) if cmp else pairing.from_files(c.files)
+            for i, c in enumerate(candidates)
+            for cmp in [comparisons.get(i)]
+        },
+        "downloaded": downloaded,
+        "downloaded_rows": pairing.from_side_by_side(downloaded["rows"], downloaded["multi_disc"])
+        if downloaded
+        else [],
+        "download_runs": request.status in RUNNING_DOWNLOAD,
+        "searchable": request.status in ("no_results", REQ_AWAITING_CHOICE) and not options,
         "files": files,
         "can_delete": svc.can_delete(request),
         "job": job if auth.user.is_admin else None,

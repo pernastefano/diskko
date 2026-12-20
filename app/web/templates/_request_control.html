@@ -5,7 +5,7 @@
 {% from "_icons.html" import icon %}
 {% set running = status in ('queued', 'searching', 'candidate_found', 'downloading', 'downloaded', 'postprocessing', 'importing') %}
 <div class="request-control {{ '' if big else 'mt-2' }}" id="request-{{ g.id }}"
-     {% if running and info %}hx-get="/requests/{{ info.id }}/control" hx-trigger="every 3s" hx-swap="outerHTML"{% endif %}>
+     {% if running and info %}hx-get="/requests/{{ info.id }}/control" hx-trigger="every 3s [dkIdle()]" hx-swap="outerHTML"{% endif %}>
   {% if status %}
     {% set colors = {'queued': 'bg-slate-200 text-slate-700', 'searching': 'bg-blue-100 text-blue-800', 'candidate_found': 'bg-blue-100 text-blue-800', 'awaiting_choice': 'bg-amber-100 text-amber-800', 'downloading': 'bg-blue-100 text-blue-800', 'downloaded': 'bg-indigo-100 text-indigo-800', 'postprocessing': 'bg-indigo-100 text-indigo-800', 'importing': 'bg-indigo-100 text-indigo-800', 'completed': 'bg-green-100 text-green-800', 'failed': 'bg-red-100 text-red-800', 'cancelled': 'bg-slate-200 text-slate-700', 'no_results': 'bg-amber-100 text-amber-800'} %}
     {% if info %}<a href="/requests/{{ info.id }}" class="no-underline">{% endif %}
